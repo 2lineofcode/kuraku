@@ -22,6 +22,8 @@ import '../../utils/helper_file_picker.dart';
 import '../../utils/helper_misc.dart';
 import '../../utils/helper_toast.dart';
 import '../../utils/player_audio_normalization.dart';
+import '../../utils/player_horizontal_flip.dart';
+import '../../utils/player_subtitle_file.dart';
 import 'standalone_player_seek_preview.dart';
 
 class StandaloneChapter {
@@ -47,6 +49,7 @@ class StandalonePlayerController extends GetxController with StateMixin<Videos>,
   final videoFit = BoxFit.contain.obs;
   final videoZoom = 1.0.obs;
   final videoPan = Offset.zero.obs;
+  final horizontalFlip = PlayerHorizontalFlip();
   Offset _appliedVideoPan = Offset.zero;
   Size _panViewport = Size.zero;
   Future<void> _zoomUpdate = Future<void>.value();
@@ -374,9 +377,11 @@ class StandalonePlayerController extends GetxController with StateMixin<Videos>,
 
   Future<void> pickSubtitle() async {
     final video = currentVideo.value;
+    final videoPath = video.videoPath;
     try {
       final result = await FilePicker.pickFile(
         dialogTitle: 'Load subtitle'.tr,
+        initialDirectory: videoPath == null || videoPath.isEmpty ? null : dirname(videoPath),
         type: FileType.custom,
         allowedExtensions: subtitleExtensions,
       );
@@ -391,23 +396,26 @@ class StandalonePlayerController extends GetxController with StateMixin<Videos>,
   }
 
   Future<void> loadSubtitle(String path) async {
-    if (isClosed || _shutdown != null) return;
+    if (isClosed || _shutdown != null || !isInitialized.value || !isPlayerVisible.value) return;
     try {
       if (!subtitleExtensions.contains(extension(path).toLowerCase().replaceFirst('.', ''))) {
         throw ArgumentError('Supported subtitles: .srt, .vtt, .ass, .ssa'.tr);
       }
-      if (!File(path).existsSync()) throw FileSystemException('Cannot access subtitle'.tr, path);
-      await selectSubtitle(SubtitleTrack.uri(Uri.file(path).toString(), title: basename(path)));
+      final file = File(path);
+      if (!file.existsSync()) throw FileSystemException('Cannot access subtitle'.tr, path);
+      await selectSubtitleFile(player, file);
     } catch (e) {
       debugPrint('Failed to load subtitle ($path): $e');
       await HelperToast.error('Failed to load subtitle: @{e}'.trNamed({'e': '$e'}), addToAppLog: false);
+    } finally {
+      requestFocusOnPlayer();
     }
   }
 
   Future<void> selectSubtitle(SubtitleTrack track) async {
     if (isClosed || _shutdown != null || !isInitialized.value || !isPlayerVisible.value) return;
     try {
-      await player.setSubtitleTrack(track);
+      await selectPlayerSubtitleTrack(player, track);
     } catch (e) {
       debugPrint('Failed to select subtitle track: $e');
       await HelperToast.error('Failed to select subtitle: @{e}'.trNamed({'e': '$e'}), addToAppLog: false);
@@ -668,6 +676,10 @@ class StandalonePlayerController extends GetxController with StateMixin<Videos>,
       }
     });
     return _zoomUpdate;
+  }
+
+  Future<void> setVideoFlipped(bool enabled) async {
+    if (!isClosed && _shutdown == null) await horizontalFlip.setEnabled(player.platform, enabled);
   }
 
   Future<void> setVolumeNormalized(double value) async {
@@ -1036,6 +1048,7 @@ class StandalonePlayerController extends GetxController with StateMixin<Videos>,
     _recentTimer?.cancel();
     await _saveRecent();
     try {
+      await horizontalFlip.pendingUpdate;
       if (_playerInitialization != null) {
         try { await _playerInitialization; }
         catch (e) { debugPrint('Player initialization failed before disposal: $e'); }
@@ -1046,6 +1059,7 @@ class StandalonePlayerController extends GetxController with StateMixin<Videos>,
     } catch (e) {
       debugPrint('Failed to dispose player: $e');
     } finally {
+      horizontalFlip.dispose();
       infoAnimationController.dispose();
     }
   }

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:get_secure_storage/get_secure_storage.dart';
+import 'package:kuraku/app/core/app_pref.dart';
 import 'package:kuraku/app/core/app_setting.dart';
 import 'package:kuraku/app/core/app_translations.dart';
 import 'package:kuraku/app/data/database/_init_db.dart';
@@ -170,6 +171,7 @@ void main() {
 
   test('round trip preserves metadata, relationships, history and settings without video files or PIN', () async {
     await _seed(db);
+    pref.values[AppPref.playerSubtitleAppearanceKey] = {'fontSize': 48, 'background': false};
     final backup = await AppBackup.capture(db, pref);
     expect(backup.favorites, 1);
     expect(backup.count('watch_session'), 2);
@@ -196,12 +198,22 @@ void main() {
     for (final table in AppBackup.tables) expect(await db.query(table, orderBy: '1'), before[table], reason: table);
     expect(pref.values['_kAppLanguage'], 'id');
     expect(pref.values['_kDownloadOptions'], {'mode': 'extract', 'concurrency': '8', 'headless': true});
+    expect(pref.values[AppPref.playerSubtitleAppearanceKey], {'fontSize': 48, 'background': false});
     expect(pref.values['_kAppPin'], 'current PIN');
     for (final key in AppBackup.settingKeys) { expect(pref.values[key], savedSettings[key], reason: key); }
     expect(await File('/offline/a.mp4').exists(), isFalse);
     expect(await db.query('todo'), hasLength(1));
     expect(await db.query('download_log'), hasLength(1));
     expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('backups without subtitle settings leave the current appearance in place', () async {
+    final backup = await AppBackup.capture(db, pref);
+    final legacy = jsonDecode(backup.encode()) as Map<String, dynamic>;
+    legacy['settings'].remove(AppPref.playerSubtitleAppearanceKey);
+    pref.values[AppPref.playerSubtitleAppearanceKey] = {'fontSize': 50, 'background': false};
+    await AppBackup.decode(jsonEncode(legacy)).apply(db, pref);
+    expect(pref.values[AppPref.playerSubtitleAppearanceKey], {'fontSize': 50, 'background': false});
   });
 
   test('restore marks in-flight chat responses interrupted', () async {
@@ -253,6 +265,8 @@ void main() {
       (data) => data['settings']['_kAppLanguage'] = 'unknown',
       (data) => data['settings']['_kAppAccent'] = 'invalid',
       (data) => data['settings']['_kPlayerVolume'] = 2,
+      (data) => data['settings'][AppPref.playerSubtitleAppearanceKey] = {'fontSize': 80, 'background': true},
+      (data) => data['settings'][AppPref.playerSubtitleAppearanceKey] = {'fontSize': 48, 'background': 'off'},
       (data) => data['settings']['_kPlayerSeekShort'] = -1,
       (data) => data['settings']['_kHomeOrderList'] = [10],
       (data) => data['settings']['_kDownloadOptions'] = {'headless': 'yes'},

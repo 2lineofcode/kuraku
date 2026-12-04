@@ -15,6 +15,7 @@ import 'package:kuraku/app/core/app_setting.dart';
 import 'package:kuraku/app/data/models/videos_entity.dart';
 import 'package:kuraku/app/modules/player/player_controller.dart';
 import 'package:kuraku/app/modules/player/player_controls.dart';
+import 'package:kuraku/app/utils/player_subtitle_file.dart';
 import 'package:kuraku/app/utils/semantic_search_service.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -29,6 +30,7 @@ class _SubtitlePicker with MockPlatformInterfaceMixin implements FilePickerPlatf
   dynamic noSuchMethod(Invocation invocation) {
     if (invocation.memberName == #pickFile) {
       expect(invocation.namedArguments[#type], FileType.custom);
+      expect(invocation.namedArguments[#initialDirectory], '/movies');
       expect(invocation.namedArguments[#allowedExtensions], ['srt', 'vtt', 'ass', 'ssa']);
       return result;
     }
@@ -82,17 +84,43 @@ class _Preferences implements GetSecureStorage {
 class _NativePlayer implements NativePlayer {
   final commands = <List<String>>[];
   final properties = <String, String>{};
+  final subtitles = <SubtitleTrack>[];
+  @override
+  PlayerState state = const PlayerState(width: 1920, height: 1080);
+  @override
+  late final subtitleController = StreamController<List<String>>.broadcast();
   bool failRotation = false;
   bool failZoom = false;
   bool failPan = false;
   bool rejectVr = false;
   bool failVrRemoval = false;
   bool failHwdecRestore = false;
+  bool rejectFlip = false;
+  Completer<void>? flipCommand;
+  bool rejectSubtitle = false;
+
+  @override
+  Future<void> setSubtitleTrack(SubtitleTrack track, {bool synchronized = true}) async {
+    subtitles.add(track);
+    state = state.copyWith(track: state.track.copyWith(subtitle: track), subtitle: const ['', '']);
+  }
 
   @override
   Future<void> command(List<String> command, {bool waitForInitialization = true}) async {
     if (failRotation) throw StateError('Rotation failed');
     commands.add(command);
+    if (command[0] == 'sub-add' && !rejectSubtitle) {
+      final index = int.tryParse(properties['track-list/count'] ?? '') ?? 0;
+      properties['track-list/count'] = '${index + 1}';
+      properties['track-list/$index/external-filename'] = command[1];
+      properties['track-list/$index/type'] = 'sub';
+      properties['track-list/$index/id'] = '${index + 1}';
+    }
+    if (command[0] == 'change-list' && command[1] == 'glsl-shaders') {
+      await flipCommand?.future;
+      if (!rejectFlip) properties['glsl-shaders'] = command[2] == 'append' ? command[3] : '';
+      return;
+    }
     if (command[0] == 'vf') {
       if (command[1] == 'remove' && failVrRemoval) throw StateError('VR filter removal failed');
       if (command[1] == 'add' && !rejectVr) properties['vf'] = command[2];
@@ -120,17 +148,14 @@ class _NativePlayer implements NativePlayer {
 
 class _Player implements Player {
   @override
-  final NativePlayer platform;
+  final _NativePlayer platform;
 
   @override
-  final state = const PlayerState(width: 1920, height: 1080);
+  PlayerState get state => platform.state;
 
   _Player(this.platform);
 
-  final subtitles = <SubtitleTrack>[];
-
-  @override
-  Future<void> setSubtitleTrack(SubtitleTrack track) async => subtitles.add(track);
+  List<SubtitleTrack> get subtitles => platform.subtitles;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -336,7 +361,7 @@ void main() {
     expect(player.subtitles, isEmpty);
     picker.result = Future.value(_SubtitleFile(file.path));
     await controller.pickSubtitle();
-    expect(Uri.parse(player.subtitles.single.id), file.uri);
+    expect(player.subtitles.single.id, '1');
     final pending = Completer<PlatformFile?>();
     picker.result = pending.future;
     final selection = controller.pickSubtitle();
@@ -347,27 +372,47 @@ void main() {
     expect(controller.focusSignal.value, greaterThanOrEqualTo(3));
   });
 
-  test('external subtitles load as file URIs and can be disabled without opening another video', () async {
+  test('external subtitles are selected by verified track ID and can be disabled', () async {
     Get.put(AppSettingService()..pref = _Preferences());
     addTearDown(Get.reset);
     final directory = Directory.systemTemp.createTempSync('kuraku-subtitle-');
     addTearDown(() => directory.deleteSync(recursive: true));
     final file = File('${directory.path}/English subtitle #1.SRT')..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nHello\n');
-    final player = _Player(_NativePlayer());
+    final native = _NativePlayer();
+    final player = _Player(native);
     final controller = PlayerController()..player = player;
     controller.currentVideo.value = Videos(videoPath: '/movies/video.mp4');
     controller.isInitialized.value = true;
     controller.isPlayerVisible.value = true;
     await controller.loadSubtitle(file.path);
-    expect(player.subtitles.single.uri, isTrue);
-    expect(Uri.parse(player.subtitles.single.id), file.uri);
+    expect(native.commands.single, ['sub-add', file.uri.toString(), 'auto', 'English subtitle #1.SRT']);
+    expect(player.subtitles.single.id, '1');
     expect(player.subtitles.single.title, 'English subtitle #1.SRT');
     expect(controller.currentVideo.value.videoPath, '/movies/video.mp4');
+    await Future.wait([
+      controller.loadSubtitle(file.path),
+      controller.loadSubtitle(file.path),
+    ]);
+    expect(native.commands, hasLength(1));
+    expect(player.subtitles, hasLength(1));
+
+    native.state = native.state.copyWith(subtitle: const ['Hello', '']);
+    native.properties['sub-text'] = 'Hello';
+    addTearDown(native.subtitleController.close);
+    final restored = native.subtitleController.stream.first;
+    await controller.selectSubtitle(const SubtitleTrack('2', 'Identical cue', null));
+    expect(await restored, ['Hello', '']);
+    expect(player.state.subtitle, ['Hello', '']);
+
+    final broken = File('${directory.path}/broken.srt')..writeAsStringSync('broken');
+    native.rejectSubtitle = true;
+    await expectLater(selectSubtitleFile(player, broken), throwsA(isA<FileSystemException>()));
+    expect(player.subtitles, hasLength(2));
     await controller.selectSubtitle(SubtitleTrack.no());
     expect(player.subtitles.last.id, 'no');
     controller.isPlayerVisible.value = false;
     await controller.loadSubtitle(file.path);
-    expect(player.subtitles.length, 2);
+    expect(player.subtitles, hasLength(3));
   });
 
   testWidgets('Permanent player only blocks visual search while visible', (tester) async {
@@ -669,9 +714,37 @@ void main() {
       ['cycle-values', 'video-rotate', '0', '90', '180', '270'],
       ['cycle-values', 'video-rotate', '0', '270', '180', '90'],
     ]);
+    final flipRow = find.widgetWithText(Row, 'Flip Horizontal');
+    final flipToggle = find.descendant(of: flipRow, matching: find.byType(CupertinoSwitch));
+    expect(tester.getTopLeft(flipRow).dy, greaterThan(tester.getTopLeft(find.text('Rotation')).dy));
+    await tester.ensureVisible(flipToggle);
+    await tester.tap(flipToggle);
+    await tester.pumpAndSettle();
+    final shader = File(native.properties['glsl-shaders']!);
+    expect(native.commands.last, ['change-list', 'glsl-shaders', 'append', shader.path]);
+    expect(shader.readAsStringSync(), contains('//!HOOK OUTPUT'));
+    expect(tester.widget<CupertinoSwitch>(flipToggle).value, isTrue);
+    await tester.tap(flipToggle);
+    await tester.pumpAndSettle();
+    expect(native.commands.last, ['change-list', 'glsl-shaders', 'remove', shader.path]);
+    expect(tester.widget<CupertinoSwitch>(flipToggle).value, isFalse);
+    native.rejectFlip = true;
+    await tester.tap(flipToggle);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Failed to flip video'), findsOneWidget);
+    expect(tester.widget<CupertinoSwitch>(flipToggle).value, isFalse);
+    native.rejectFlip = false;
+    final flipCommand = native.flipCommand = Completer<void>();
+    await tester.tap(flipToggle);
+    await tester.pumpAndSettle();
+    expect(controller.horizontalFlip.isChanging.value, isTrue);
+    await tester.ensureVisible(find.byTooltip('Reset'));
     await tester.tap(find.byTooltip('Reset'));
+    await tester.pump();
+    flipCommand.complete();
     await tester.pump(const Duration(milliseconds: 400));
     expect(native.properties['video-rotate'], '0');
+    expect(tester.widget<CupertinoSwitch>(flipToggle).value, isFalse);
     native.failRotation = true;
     await tester.tap(find.byTooltip('Rotate right 90°'));
     await tester.pump(const Duration(milliseconds: 400));
@@ -696,6 +769,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(Overlayment.count, 0);
     await tester.pumpWidget(const SizedBox.shrink());
-    controller.infoAnimationController.dispose();
+    await controller.onClose();
+    expect(shader.existsSync(), isFalse);
   }, variant: TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
 }

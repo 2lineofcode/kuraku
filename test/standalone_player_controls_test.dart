@@ -27,7 +27,25 @@ class _FullscreenControlsState extends VideoState {
 
 class _AdjustmentPlayer extends Fake implements Player {
   @override
-  PlatformPlayer? get platform => null;
+  final _AdjustmentNativePlayer platform = _AdjustmentNativePlayer();
+}
+
+class _AdjustmentNativePlayer extends Fake implements NativePlayer {
+  final properties = <String, String>{};
+
+  @override
+  Future<void> command(List<String> command, {bool waitForInitialization = true}) async {
+    expect(command.take(2), ['change-list', 'glsl-shaders']);
+    properties['glsl-shaders'] = command[2] == 'append' ? command[3] : '';
+  }
+
+  @override
+  Future<String> getProperty(String property, {bool waitForInitialization = true}) async => properties[property] ?? '';
+
+  @override
+  Future<void> setProperty(String property, String value, {bool waitForInitialization = true}) async {
+    properties[property] = value;
+  }
 }
 
 class _Controller extends StandalonePlayerController {
@@ -287,11 +305,12 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('adjustments and saved presets follow new and retained fullscreen controls', (tester) async {
+  testWidgets('adjustments, saved presets and flip follow windowed and fullscreen controls', (tester) async {
     addTearDown(tester.view.reset);
-    controller.player = _AdjustmentPlayer();
+    controller = _Controller()..currentVideo.value = Videos(title: 'Local movie', videoPath: '/tmp/local.mp4');
+    final player = _AdjustmentPlayer();
+    controller.player = player;
     controller.infoAnimationController = AnimationController(vsync: tester);
-    addTearDown(controller.infoAnimationController.dispose);
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(GetMaterialApp(navigatorKey: navigator, home: Scaffold(
       body: StandalonePlayerControls(controller: controller, videoState: _WindowedControlsState()),
@@ -311,11 +330,24 @@ void main() {
       await closing;
     }
 
+    final flipRow = find.widgetWithText(Row, 'Flip Horizontal');
+    final flipToggle = find.descendant(of: flipRow, matching: find.byType(CupertinoSwitch));
     await openAdjustments();
     await tester.tap(find.text('Cinematic'));
     await tester.pumpAndSettle();
     expect(controller.videoAdjustments['brightness'], -8);
     expect(controller.adjustmentPreset, 'Cinematic');
+    expect(tester.getTopLeft(flipRow).dy, greaterThan(tester.getTopLeft(find.text('Rotation')).dy));
+    await tester.ensureVisible(flipToggle);
+    await tester.pumpAndSettle();
+    expect(flipToggle.hitTestable(), findsOneWidget);
+    await tester.tap(flipToggle);
+    await controller.horizontalFlip.pendingUpdate;
+    await tester.pumpAndSettle();
+    expect(controller.horizontalFlip.isEnabled.value, isTrue);
+    expect(tester.widget<CupertinoSwitch>(flipToggle).value, isTrue);
+    final shader = File(player.platform.properties['glsl-shaders']!);
+    expect(shader.existsSync(), isTrue);
     await closeAdjustments();
     navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => Scaffold(
       body: StandalonePlayerControls(controller: controller, videoState: _FullscreenControlsState()),
@@ -323,6 +355,7 @@ void main() {
     await tester.pumpAndSettle();
     await openAdjustments();
     expect(adjustmentValues(), [-8, 18, -12, 0, -6]);
+    expect(tester.widget<CupertinoSwitch>(flipToggle).value, isTrue);
     await tester.tap(find.text('Save preset'));
     await tester.pumpAndSettle();
     expect(controller.customAdjustment!['brightness'], -8);
@@ -338,9 +371,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(adjustmentValues(), [-8, 18, -12, 0, -6]);
     expect(controller.adjustmentPreset, 'Saved');
+    await tester.tap(find.byTooltip('Reset'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CupertinoSwitch>(flipToggle).value, isFalse);
+    expect(player.platform.properties['glsl-shaders'], isEmpty);
     await closeAdjustments();
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+    await controller.shutdown();
+    expect(shader.existsSync(), isFalse);
   });
 
   testWidgets('player tooltip survives resize and app reassembly', (tester) async {

@@ -27,6 +27,8 @@ import '../../data/models/videos_entity.dart';
 import '../../utils/helper.dart';
 import '../../utils/helper_media.dart';
 import '../../utils/player_audio_normalization.dart';
+import '../../utils/player_horizontal_flip.dart';
+import '../../utils/player_subtitle_file.dart';
 import '../../utils/player_vr_format.dart';
 import '../../utils/semantic_search_service.dart';
 import '../../utils/watch_session_tracker.dart';
@@ -55,6 +57,7 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
   final videoFit = BoxFit.contain.obs;
   final videoZoom = 1.0.obs;
   final videoPan = Offset.zero.obs;
+  final horizontalFlip = PlayerHorizontalFlip();
   final isVr360Enabled = false.obs;
   final isVr360Changing = false.obs;
   final vrProjection = VrProjection.vr360.obs;
@@ -328,9 +331,11 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
 
   Future<void> pickSubtitle() async {
     final video = currentVideo.value;
+    final videoPath = video.videoPath;
     try {
       final result = await FilePicker.pickFile(
         dialogTitle: 'Load subtitle'.tr,
+        initialDirectory: videoPath == null || videoPath.isEmpty ? null : dirname(videoPath),
         type: FileType.custom,
         allowedExtensions: subtitleExtensions,
       );
@@ -345,22 +350,26 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
   }
 
   Future<void> loadSubtitle(String path) async {
+    if (isClosed || !isInitialized.value || !isPlayerVisible.value) return;
     try {
       if (!subtitleExtensions.contains(extension(path).toLowerCase().replaceFirst('.', ''))) {
         throw ArgumentError('Supported subtitles: .srt, .vtt, .ass, .ssa'.tr);
       }
-      if (!File(path).existsSync()) throw FileSystemException('Cannot access subtitle'.tr, path);
-      await selectSubtitle(SubtitleTrack.uri(Uri.file(path).toString(), title: basename(path)));
+      final file = File(path);
+      if (!file.existsSync()) throw FileSystemException('Cannot access subtitle'.tr, path);
+      await selectSubtitleFile(player, file);
     } catch (e) {
       AppLog.logW('Failed to load subtitle ($path): $e');
       await HelperToast.error('Failed to load subtitle: @{e}'.trNamed({'e': '$e'}));
+    } finally {
+      requestFocusOnPlayer();
     }
   }
 
   Future<void> selectSubtitle(SubtitleTrack track) async {
     if (isClosed || !isInitialized.value || !isPlayerVisible.value) return;
     try {
-      await player.setSubtitleTrack(track);
+      await selectPlayerSubtitleTrack(player, track);
     } catch (e) {
       AppLog.logW('Failed to select subtitle track: $e');
       await HelperToast.error('Failed to select subtitle: @{e}'.trNamed({'e': '$e'}));
@@ -675,6 +684,10 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
     vrProjection.value = detected?.projection ?? VrProjection.vr360;
     vrLayout.value = detected?.layout ?? VrLayout.mono;
     if (detected?.projection != null) await setVr360Enabled(true);
+  }
+
+  Future<void> setVideoFlipped(bool enabled) async {
+    if (!_closing) await horizontalFlip.setEnabled(player.platform, enabled);
   }
 
   Future<void> setVr360Enabled(bool enabled) async {
@@ -1234,6 +1247,7 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
       await _persistWatchDuration();
     } finally {
       try {
+        await horizontalFlip.pendingUpdate;
         if (_playerInitialization != null) {
           await _playerInitialization;
           for (final subscription in _subscriptions) { await subscription.cancel(); }
@@ -1242,6 +1256,7 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
           await player.dispose();
         }
       } finally {
+        horizontalFlip.dispose();
         _semanticPlaybackWorker?.dispose();
         if (_semanticPlaybackActive) SemanticSearchService.endPlayback();
         _semanticPlaybackActive = false;

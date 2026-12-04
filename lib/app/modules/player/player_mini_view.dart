@@ -6,6 +6,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/app_pref.dart';
 import '../../routes/app_pages.dart';
+import '../widgets/player_subtitles.dart';
 import '../widgets/widget_controls.dart';
 import '../widgets/widget_style.dart';
 import 'player_controller.dart';
@@ -144,6 +145,7 @@ class _MiniPlayerCard extends StatelessWidget {
                 controller: controller.videoController,
                 fit: BoxFit.cover,
                 fill: Colors.black,
+                subtitleViewConfiguration: loadPlayerSubtitleConfiguration(),
                 controls: (state) => const SizedBox.shrink(),
               );
             },

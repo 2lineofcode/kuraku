@@ -20,6 +20,7 @@ import '../../data/models/videos_entity.dart';
 import '../../utils/semantic_search_service.dart';
 import '../../utils/watch_session_tracker.dart';
 import '../home/home_controller.dart';
+import '../widgets/player_subtitles.dart';
 import '../widgets/widget_controls.dart';
 import '../widgets/widget_style.dart';
 
@@ -641,6 +642,7 @@ class _GridTile extends StatelessWidget {
                                           controller: videoController,
                                           fit: isPortrait ? BoxFit.contain : BoxFit.cover,
                                           fill: Colors.black,
+                                          subtitleViewConfiguration: loadPlayerSubtitleConfiguration(),
                                           controls: (videoState) => const SizedBox.shrink(),
                                         );
                                       },

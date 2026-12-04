@@ -28,7 +28,7 @@ class AppBackup {
     '_kDefaultPlayer', '_kDownloadPath', '_kDownloadLang', '_kSemanticSearchModel'];
   static const settingKeys = [..._boolKeys, ..._intKeys, ..._stringKeys, '_kPlayerVolume', '_kPlayerSpeed',
     '_kHomeOrderList', '_kExplorePins', '_kPlayerCustomAdjustment', '_kDownloadOptions',
-    ..._tabKeys, '_kAppCart', 'sql_snippets', 'chat_active_id'];
+    ..._tabKeys, '_kAppCart', 'sql_snippets', 'chat_active_id', AppPref.playerSubtitleAppearanceKey];
   static const _tabKeys = ['_kSearchTabs', '_kExploreTabs', '_kDownloadTabs', 'sql_tabs'];
 
   String get createdAt => _data['created_at'] as String;
@@ -70,7 +70,7 @@ class AppBackup {
     if (rows is! Map || rows.keys.any((table) => !tables.contains(table))
         || !tables.every((table) => rows[table] is List) || rows.values.any((value) => value is! List)
         || settings is! Map<String, dynamic> || settings.keys.any((key) => !settingKeys.contains(key))
-        || !settingKeys.every(settings.containsKey)) {
+        || !settingKeys.every((key) => key == AppPref.playerSubtitleAppearanceKey || settings.containsKey(key))) {
       throw const FormatException('Backup tables or settings are missing or unsupported.');
     }
     for (final table in rows.keys) {
@@ -102,6 +102,11 @@ class AppBackup {
         ['headless', 'allow_popups'].contains(option.key) ? option.value is bool
         : option.key == 'mode' ? ['extract', 'auto', 'hls', 'file', 'youtube'].contains(option.value)
         : ['directory', 'concurrency', 'retries', 'timeout', 'referer', 'user_agent', 'capture_duration', 'play_selector'].contains(option.key) && option.value is String);
+      if (key == AppPref.playerSubtitleAppearanceKey) {
+        final fontSize = value is Map ? value['fontSize'] : null;
+        valid = value is Map && value.length == 2 && value['background'] is bool
+          && fontSize is num && fontSize >= AppPref.minSubtitleFontSize && fontSize <= AppPref.maxSubtitleFontSize;
+      }
       if (key == '_kAppAccent') valid = valid && (value as int) <= 0xffffffff;
       if (key == '_kAppLanguage') valid = ['en', 'id'].contains(value);
       if (key == '_kAppTheme') valid = ['system', 'schedule', 'dark', 'light'].contains(value);

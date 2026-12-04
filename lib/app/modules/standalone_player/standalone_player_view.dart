@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../core/app_translations.dart';
+import '../widgets/player_subtitles.dart';
 import '../widgets/widget_controls.dart';
 import '../widgets/widget_style.dart';
 import 'standalone_player_controller.dart';
@@ -36,11 +37,13 @@ class StandalonePlayerView extends StatelessWidget {
                 if (textureId == null) {
                   return const Center(child: CircularProgressIndicator.adaptive());
                 }
+                final subtitles = loadPlayerSubtitleConfiguration();
                 return Obx(
                   () => Video(
                     controller: controller.videoController,
                     fit: controller.videoFit.value,
                     fill: Colors.black,
+                    subtitleViewConfiguration: subtitles,
                     controls: (videoState) => StandalonePlayerControls(controller: controller, videoState: videoState),
                   ),
                 );

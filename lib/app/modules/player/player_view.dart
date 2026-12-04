@@ -6,6 +6,7 @@ import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../core/app_translations.dart';
 import '../../utils/helper_file_picker.dart';
+import '../widgets/player_subtitles.dart';
 import '../widgets/widget_style.dart';
 import 'player_controller.dart';
 import 'player_controls.dart';
@@ -53,11 +54,13 @@ class PlayerView extends GetView<PlayerController> {
                     if (textureId == null) {
                       return const Center(child: CircularProgressIndicator.adaptive());
                     }
+                    final subtitles = loadPlayerSubtitleConfiguration();
                     return Obx(
                       () => Video(
                         controller: controller.videoController,
                         fit: controller.videoFit.value,
                         fill: Colors.black,
+                        subtitleViewConfiguration: subtitles,
                         controls: (videoState) => PlayerControls(controller: controller, videoState: videoState),
                       ),
                     );

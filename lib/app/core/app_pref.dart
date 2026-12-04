@@ -351,6 +351,32 @@ mixin AppPref {
   static bool getPlayerAudioNormalization() => _pref.read(_kPlayerAudioNormalization) ?? false;
   static void setPlayerAudioNormalization(bool value) => _pref.write(_kPlayerAudioNormalization, value);
 
+  static const playerSubtitleAppearanceKey = '_kPlayerSubtitleAppearance';
+  static const minSubtitleFontSize = 20.0;
+  static const maxSubtitleFontSize = 64.0;
+
+  static (double?, bool?) getPlayerSubtitleAppearance() {
+    if (!Get.isRegistered<AppSettingService>()) return (null, null);
+    final data = Get.find<AppSettingService>().pref.read<Map>(playerSubtitleAppearanceKey);
+    final fontSize = data?['fontSize'];
+    final background = data?['background'];
+    return (fontSize is num && fontSize.isFinite ? fontSize.toDouble() : null, background is bool ? background : null);
+  }
+
+  static Future<void> setPlayerSubtitleAppearance(double fontSize, bool background) async {
+    final pref = Get.find<AppSettingService>().pref;
+    final previous = pref.read<Map>(playerSubtitleAppearanceKey);
+    final appearance = {'fontSize': fontSize, 'background': background};
+    try {
+      await savePreferences(pref, {playerSubtitleAppearanceKey: appearance});
+    } catch (_) {
+      if (identical(pref.read<Map>(playerSubtitleAppearanceKey), appearance)) {
+        pref.writeInMemory(playerSubtitleAppearanceKey, previous);
+      }
+      rethrow;
+    }
+  }
+
   static bool hasPlayerCustomAdjustment() {
     final data = _pref.read<Map>(_kPlayerCustomAdjustment);
     return data != null && data.isNotEmpty;

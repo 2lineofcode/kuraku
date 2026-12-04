@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -13,6 +14,7 @@ import 'package:kuraku/app/core/app_setting.dart';
 import 'package:kuraku/app/data/models/videos_entity.dart';
 import 'package:kuraku/app/modules/player/player_controller.dart';
 import 'package:kuraku/app/modules/player/player_controls.dart';
+import 'package:kuraku/app/modules/widgets/player_subtitles.dart';
 import 'package:kuraku/app/modules/widgets/widget_video_properties.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -22,9 +24,51 @@ class _FullscreenControlsState extends VideoState {
   bool isFullscreen() => true;
 }
 
-class _Preferences implements GetSecureStorage {
+class _SubtitlePlayer extends PlatformPlayer {
+  _SubtitlePlayer() : super(configuration: const PlayerConfiguration()) {
+    state = const PlayerState(
+      subtitle: ['A sample subtitle', ''],
+      tracks: Tracks(subtitle: [SubtitleTrack('1', 'English CC', 'eng')]),
+    );
+  }
+
+  void updateSubtitleTrack(SubtitleTrack track) {
+    state = state.copyWith(track: state.track.copyWith(subtitle: track));
+    trackController.add(state.track);
+  }
+}
+
+class _SubtitleVideoController extends Fake implements VideoController {
+  _SubtitleVideoController(this.player);
+
   @override
-  T? read<T>(String key) => null;
+  final Player player;
+
+  @override
+  final notifier = ValueNotifier<PlatformVideoController?>(null);
+}
+
+class _Preferences implements GetSecureStorage {
+  final values = <String, dynamic>{};
+  Completer<void>? subtitleFlush;
+  bool failSubtitleSave = false;
+
+  @override
+  final queue = GetQueue();
+
+  @override
+  T? read<T>(String key) => values[key] as T?;
+
+  @override
+  void writeInMemory(String key, dynamic value) => values[key] = value;
+
+  @override
+  Future<void> save() async {
+    unawaited(queue.add<void>(() async {
+      await subtitleFlush?.future;
+      if (failSubtitleSave) throw const FileSystemException('Disk full');
+    }));
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -330,6 +374,127 @@ void main() {
     await mouse.removePointer();
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux}));
+
+  testWidgets('subtitles clear the controls, move smoothly, and use the selected appearance and track', (tester) async {
+    tester.view.physicalSize = const Size(760, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    controller.infoAnimationController = AnimationController(vsync: tester);
+    addTearDown(controller.infoAnimationController.dispose);
+    final platform = _SubtitlePlayer();
+    final player = Player(platformPlayer: platform);
+    addTearDown(player.dispose);
+    final video = _SubtitleVideoController(player);
+    addTearDown(video.notifier.dispose);
+    Future<void> openPlayer({bool fullscreen = false}) async {
+      final surface = Video(
+        controller: video,
+        wakelock: false,
+        subtitleViewConfiguration: loadPlayerSubtitleConfiguration(),
+        controls: (state) => PlayerControls(controller: controller, videoState: state),
+      );
+      await tester.pumpWidget(MaterialApp(home: fullscreen ? Material(child: surface) : Scaffold(body: surface)));
+      await tester.pumpAndSettle();
+    }
+
+    await openPlayer();
+
+    final subtitle = find.text('A sample subtitle');
+    final subtitleWithControls = tester.getBottomLeft(subtitle).dy;
+    expect(subtitleWithControls, lessThan(tester.getTopLeft(find.text(controller.currentVideo.value.title!).last).dy));
+
+    controller.isPlaying.value = true;
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final halfway = tester.getBottomLeft(subtitle).dy;
+    expect(halfway, greaterThan(subtitleWithControls));
+    expect(halfway, lessThan(576));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(subtitle).dy, 576);
+
+    controller.isPlaying.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(subtitle).dy, subtitleWithControls);
+    tester.view.physicalSize = const Size(420, 600);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(subtitle).dy, lessThan(subtitleWithControls));
+    controller.showPlaybackControls.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(subtitle).dy, 576);
+
+    await tester.tap(find.byTooltip('Subtitles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English CC · eng'));
+    await tester.pumpAndSettle();
+    expect(controller.subtitle, '1');
+    platform.updateSubtitleTrack(const SubtitleTrack('1', 'English CC', 'eng'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Subtitles'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(
+      of: find.widgetWithText(CupertinoButton, 'English CC · eng'),
+      matching: find.byIcon(CupertinoIcons.check_mark),
+    ), findsOneWidget);
+    await tester.tap(find.text('Subtitle settings…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(subtitle).style?.backgroundColor, Colors.transparent);
+    tester.widget<Slider>(find.byType(Slider).last).onChanged!(48);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(subtitle).style?.fontSize, 48);
+    final preferences = Get.find<AppSettingService>().pref as _Preferences;
+    final flush = preferences.subtitleFlush = Completer<void>();
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Subtitle settings'), findsOneWidget);
+    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Close')).onPressed, isNull);
+    flush.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Subtitle settings'), findsNothing);
+    await tester.tap(find.byTooltip('Subtitles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Load subtitle file…'));
+    await tester.pumpAndSettle();
+    expect(controller.subtitlePicks, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await openPlayer();
+    expect(tester.widget<Text>(subtitle).style?.fontSize, 48);
+    expect(tester.widget<Text>(subtitle).style?.backgroundColor, Colors.transparent);
+
+    await tester.tap(find.byTooltip('Subtitles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Subtitle settings…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(subtitle).style, const SubtitleViewConfiguration().style);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Subtitle settings'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await openPlayer(fullscreen: true);
+    expect(tester.widget<Text>(subtitle).style, const SubtitleViewConfiguration().style);
+
+    await tester.tap(find.byTooltip('Subtitles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Subtitle settings…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    preferences.failSubtitleSave = true;
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Failed to save subtitle settings. Please try again.'), findsOneWidget);
+    expect(find.text('Subtitle settings'), findsOneWidget);
+    expect(tester.widget<Text>(subtitle).style, const SubtitleViewConfiguration().style);
+    expect(loadPlayerSubtitleConfiguration().style, const SubtitleViewConfiguration().style);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Subtitle settings'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('Cupertino seeking and menus keep playback usable through auto-hide', (tester) async {
     addTearDown(tester.view.reset);

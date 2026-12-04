@@ -16,6 +16,7 @@ import '../../core/app_pref.dart';
 import '../../core/app_shortcut.dart';
 import '../../core/app_translations.dart';
 import '../../utils/helper.dart';
+import '../widgets/player_subtitles.dart';
 import '../widgets/widget_style.dart';
 import 'player_controller.dart';
 import 'player_seek_preview.dart';
@@ -312,7 +313,14 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
                       left: 0,
                       right: 0,
                       bottom: 0,
-                      child: _buildBottomBar(),
+                      child: Obx(() {
+                        final visible = widget.controller.showPlaybackControls.value && _controlsVisible;
+                        return PlayerSubtitlePadding(
+                          videoState: widget.videoState,
+                          controlsVisible: visible,
+                          child: _buildBottomBar(visible),
+                        );
+                      }),
                     ),
 
                     if (_controlsVisible && _isSeekPreviewVisible && (widget.controller.currentVideo.value.videoPath ?? '').isNotEmpty)
@@ -414,17 +422,17 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
         _buildControlIcon(icon: CupertinoIcons.add, size: 16, tooltip: 'Add To Cart (C)'.tr, onTap: widget.controller.addToCart),
         _buildControlIcon(icon: CupertinoIcons.info_circle, size: 16, tooltip: 'Video Info (I)'.tr, onTap: widget.controller.openInfo),
         _buildControlIcon(icon: CupertinoIcons.list_bullet, size: 16, tooltip: 'Playlist (L)'.tr, onTap: widget.controller.openList),
-        _buildPlayerMenu(
-          tooltip: 'Subtitles'.tr,
-          child: const Icon(CupertinoIcons.captions_bubble, color: Colors.white, size: 16),
-          items: [('Load subtitle file…'.tr, false), ('Auto'.tr, false), ('Off'.tr, false)],
-          onSelected: (index) async {
-            if (index == 0) {
-              await widget.controller.pickSubtitle();
-            } else {
-              await widget.controller.selectSubtitle(index == 2 ? SubtitleTrack.no() : SubtitleTrack.auto());
-            }
-          },
+        PlayerSubtitleMenu(
+          videoState: widget.videoState,
+          pickSubtitle: widget.controller.pickSubtitle,
+          selectSubtitle: widget.controller.selectSubtitle,
+          builder: (items, onSelected) => _buildPlayerMenu(
+            tooltip: 'Subtitles'.tr,
+            width: 240,
+            child: const Icon(CupertinoIcons.captions_bubble, color: Colors.white, size: 16),
+            items: items,
+            onSelected: onSelected,
+          ),
         ),
         _buildControlIcon(icon: CupertinoIcons.rectangle_on_rectangle, size: 16, tooltip: 'Mini Player (P)'.tr, onTap: () => unawaited(_leavePlayer(mini: true))),
         _buildControlIcon(icon: CupertinoIcons.xmark, size: 16, tooltip: 'Back (Q)'.tr, onTap: _leavePlayer),
@@ -449,9 +457,8 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
     });
   }
 
-  Widget _buildBottomBar() {
+  Widget _buildBottomBar(bool visible) {
     return Obx(() {
-      final visible = _controlsVisible && widget.controller.showPlaybackControls.value;
       final pos = widget.controller.position.value;
       final dur = widget.controller.duration.value;
       final remaining = dur > pos ? dur - pos : Duration.zero;
@@ -730,6 +737,7 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
 
   Widget _buildPlayerMenu({
     required String tooltip,
+    double width = 180,
     required Widget child,
     required List<(String, bool)> items,
     required Future<void> Function(int) onSelected,
@@ -754,7 +762,9 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
     menuChildren: [Builder(builder: (context) => _glassPanel(
       CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => MenuController.maybeOf(context)?.close()},
-        child: SizedBox(width: 180, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: width, maxHeight: math.max(100, MediaQuery.sizeOf(context).height - 100)),
+          child: SingleChildScrollView(primary: false, child: SizedBox(width: width, child: Column(mainAxisSize: MainAxisSize.min, children: [
         for (var index = 0; index < items.length; index++) CupertinoButton(
           autofocus: index == 0,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -769,7 +779,7 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
             Expanded(child: Text(items[index].$1, style: const TextStyle(color: Colors.white, fontSize: 12))),
           ]),
         ),
-      ]))), padding: const EdgeInsets.all(4),
+      ]))))), padding: const EdgeInsets.all(4),
     ))],
   );
 
@@ -1100,6 +1110,20 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
                 _buildControlIcon(icon: CupertinoIcons.rotate_right, size: 16, tooltip: 'Rotate right 90°'.tr, onTap: () => _rotateVideo(clockwise: true)),
               ],
             ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                'Flip Horizontal'.tr.text.white.size(12).make().expand(),
+                Obx(() => Semantics(
+                  label: 'Flip Horizontal'.tr,
+                  child: CupertinoSwitch(
+                    value: widget.controller.horizontalFlip.isEnabled.value,
+                    onChanged: widget.controller.horizontalFlip.isChanging.value || widget.controller.player.platform is! NativePlayer
+                        ? null : _setVideoFlipped,
+                  ),
+                )),
+              ],
+            ),
           ],
         ),
       ),
@@ -1168,6 +1192,11 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
     }
   }
 
+  Future<void> _setVideoFlipped(bool enabled) async {
+    await widget.controller.setVideoFlipped(enabled);
+    if (mounted && widget.controller.horizontalFlip.isEnabled.value != enabled) _showInfo('Failed to flip video'.tr);
+  }
+
   Future<void> _resetVideoAdjustments() async {
     final p = widget.controller.player.platform;
     if (p is NativePlayer) await p.setProperty('video-rotate', '0');
@@ -1181,6 +1210,8 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
       presetName: 'Custom',
     );
     _showInfo('Adjustments reset'.tr);
+    await widget.controller.horizontalFlip.pendingUpdate;
+    if (mounted) await _setVideoFlipped(false);
   }
 
   Future<void> _saveCurrentCustomPreset() async {
