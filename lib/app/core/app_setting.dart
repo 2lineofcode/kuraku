@@ -10,7 +10,7 @@ import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:overlayment/overlayment.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
 import '../../env.g.dart';
 import '../modules/home/home_controller.dart';
@@ -31,6 +31,9 @@ import 'app_shortcut.dart';
 
 
 class AppSettingService extends GetxService {
+  AppSettingService({WindowManager? desktopWindow}) : desktopWindow = desktopWindow ?? windowManager;
+
+  final WindowManager desktopWindow;
   late String appPath;
   late String bundledAssetsPath = Platform.isMacOS
       ? join(dirname(dirname(Platform.resolvedExecutable)), 'Frameworks', 'App.framework', 'Resources', 'flutter_assets', 'assets')
@@ -129,33 +132,33 @@ class AppSettingService extends GetxService {
   Future<void> setupDesktop() async {
     // Start compact before preferences load; library startup expands the window after unlock.
     final idealSize = Size(560, 450);
-    await windowManager.ensureInitialized();
-    await windowManager.setMinimumSize(idealSize);
+    await desktopWindow.ensureInitialized();
+    await desktopWindow.setMinimumSize(idealSize);
 
     final windowOptions = WindowOptions(
       title: AppIdentity.displayName,
       size: idealSize,
-      titleBarStyle: Platform.isMacOS ? TitleBarStyle.hidden : TitleBarStyle.normal,
+      titleBarStyle: Platform.isMacOS ? null : TitleBarStyle.normal,
       center: true,
       backgroundColor: Colors.transparent,
       skipTaskbar: false,
     );
-    await windowManager.waitUntilReadyToShow(windowOptions);
-    await windowManager.show();
-    await windowManager.focus();
+    await desktopWindow.waitUntilReadyToShow(windowOptions);
+    await desktopWindow.show();
+    await desktopWindow.focus();
   }
 
   Future<void> setupStandalonePlayerWindow() async {
     try {
-      if (await windowManager.isFullScreen() || await windowManager.isMaximized()) return;
-      final size = await windowManager.getSize();
+      if (await desktopWindow.isFullScreen() || await desktopWindow.isMaximized()) return;
+      final size = await desktopWindow.getSize();
       final playerSize = Size(
         size.width < 1100 ? 1100 : size.width,
         size.height < 700 ? 700 : size.height,
       );
       if (size == playerSize) return;
-      await windowManager.setSize(playerSize);
-      await windowManager.center();
+      await desktopWindow.setSize(playerSize);
+      await desktopWindow.center();
     } catch (e) {
       debugPrint('Failed to resize standalone player window: $e');
     }
@@ -163,14 +166,14 @@ class AppSettingService extends GetxService {
 
   Future<void> setupStandaloneHomeWindow() async {
     try {
-      if (await windowManager.isFullScreen()) {
-        await windowManager.setFullScreen(false);
+      if (await desktopWindow.isFullScreen()) {
+        await desktopWindow.setFullScreen(false);
         // AppPinGate restores bounds after the native fullscreen exit event.
         return;
       }
-      if (await windowManager.isMaximized()) await windowManager.unmaximize();
-      await windowManager.setSize(const Size(560, 450));
-      await windowManager.center();
+      if (await desktopWindow.isMaximized()) await desktopWindow.unmaximize();
+      await desktopWindow.setSize(const Size(560, 450));
+      await desktopWindow.center();
     } catch (e) {
       debugPrint('Failed to resize standalone home window: $e');
     }
@@ -178,13 +181,13 @@ class AppSettingService extends GetxService {
 
   Future<void> setupLibraryWindow() async {
     const minimumSize = Size(746, 700);
-    final size = await windowManager.getSize();
-    await windowManager.setMinimumSize(minimumSize);
-    await windowManager.setSize(Size(
+    final size = await desktopWindow.getSize();
+    await desktopWindow.setMinimumSize(minimumSize);
+    await desktopWindow.setSize(Size(
       size.width < minimumSize.width ? minimumSize.width : size.width,
       size.height < minimumSize.height ? minimumSize.height : size.height,
     ));
-    await windowManager.center();
+    await desktopWindow.center();
   }
 
   // ────────────────────────────────────────────────────────────────

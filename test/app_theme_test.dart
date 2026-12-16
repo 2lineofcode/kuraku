@@ -22,10 +22,13 @@ void main() {
     }
   });
 
-  testWidgets('Cupertino dialog actions use native colors instead of app accent', (tester) async {
+  testWidgets('Dialog headers keep a tight gap with a trailing action in both themes', (tester) async {
+    addTearDown(Get.reset);
     for (final brightness in Brightness.values) {
-      await tester.pumpWidget(MaterialApp(theme: AppStyle.theme(brightness), home: AppConfirmDialog(
-        title: const Text('New'), actions: [
+      await tester.pumpWidget(GetMaterialApp(theme: AppStyle.theme(brightness), home: AppConfirmDialog(
+        title: 'New', subtitle: 'Choose a name',
+        trailing: IconButton(icon: const Icon(Icons.close), onPressed: () {}),
+        actions: [
           AppDialogAction(child: const Text('Submit'), onPressed: () {}),
           AppDialogAction(isDestructiveAction: true, child: const Text('Delete'), onPressed: () {}),
         ],
@@ -33,10 +36,13 @@ void main() {
       await tester.pumpAndSettle();
       final context = tester.element(find.text('Submit'));
       final color = DefaultTextStyle.of(context).style.color;
-      expect(color, CupertinoColors.activeBlue.resolveFrom(context));
-      expect(color, isNot(Theme.of(context).colorScheme.primary));
+      expect(color, Theme.of(context).colorScheme.onSurface);
       final destructiveContext = tester.element(find.text('Delete'));
-      expect(DefaultTextStyle.of(destructiveContext).style.color, CupertinoColors.systemRed.resolveFrom(destructiveContext));
+      expect(DefaultTextStyle.of(destructiveContext).style.color, Theme.of(destructiveContext).colorScheme.error);
+      final title = tester.getRect(find.text('New'));
+      final subtitle = tester.getRect(find.text('Choose a name'));
+      expect(subtitle.top - title.bottom, closeTo(3, .01));
+      expect(subtitle.left, title.left);
       expect(tester.takeException(), isNull);
     }
   });

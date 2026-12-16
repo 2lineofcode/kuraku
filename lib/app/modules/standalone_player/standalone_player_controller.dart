@@ -33,6 +33,9 @@ class StandaloneChapter {
 }
 
 class StandalonePlayerController extends GetxController with StateMixin<Videos>, GetSingleTickerProviderStateMixin {
+  StandalonePlayerController({this.onStopped});
+
+  final VoidCallback? onStopped;
   final focusSignal = 0.obs;
 
   late final Player player;
@@ -220,7 +223,7 @@ class StandalonePlayerController extends GetxController with StateMixin<Videos>,
       await generatePlaylist();
       if (!_isCurrentPlayback(revision) || !identical(currentVideo.value, video)) return false;
 
-      if (!isPlayerVisible.value && Get.isRegistered<AppSettingService>()) {
+      if (onStopped == null && !isPlayerVisible.value && Get.isRegistered<AppSettingService>()) {
         await Get.find<AppSettingService>().setupStandalonePlayerWindow();
         if (!_isCurrentPlayback(revision)) return false;
       }
@@ -257,8 +260,12 @@ class StandalonePlayerController extends GetxController with StateMixin<Videos>,
     try { await player.stop(); }
     catch (_) {}
     await saving;
-    if (_isCurrentPlayback(revision) && Get.isRegistered<AppSettingService>()) {
-      await Get.find<AppSettingService>().setupStandaloneHomeWindow();
+    if (_isCurrentPlayback(revision)) {
+      if (onStopped != null) {
+        onStopped!();
+      } else if (Get.isRegistered<AppSettingService>()) {
+        await Get.find<AppSettingService>().setupStandaloneHomeWindow();
+      }
     }
   }
 

@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- Flutter ≥3.47.0 and Dart ≥3.13.0 <4.0.0. CI uses Flutter 3.47.7.
+- Flutter ≥3.50.0 and Dart ≥3.14.0 <4.0.0. CI uses Flutter 3.50.3.
 - Git, Bash, and GNU Make. Run commands from the repository root; use Git Bash on Windows.
 - Python 3 for R18 import and local catalog queries. Optional Visual Search needs Python 3.12–3.14 with pip and venv.
 
@@ -28,7 +28,7 @@ Native headers are required even after `flutter pub get`:
 ```bash
 sudo apt update
 sudo apt install git make clang cmake ninja-build pkg-config libunwind-dev \
-  libgtk-3-dev libmpv-dev libkeybinder-3.0-dev libjson-glib-dev \
+  libgtk-3-dev libx11-dev libxi-dev libmpv-dev libkeybinder-3.0-dev libjson-glib-dev \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
   gstreamer1.0-plugins-good libwebkit2gtk-4.1-dev \
   libopencore-amrnb0 libvo-amrwbenc0 libvpx7 libx265-199 libicu70 \

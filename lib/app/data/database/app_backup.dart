@@ -55,7 +55,7 @@ class AppBackup {
     if (utf8.encode(content).length > 128 * 1024 * 1024) throw const FormatException('Backup exceeds the 128 MB limit.');
     final data = jsonDecode(content);
     if (data is! Map<String, dynamic> || data['format'] != 'kuraku-backup' || data['version'] != 2
-        || ![18, 19, DBUpdate.version].contains(data['database_version']) || data['created_at'] is! String
+        || ![18, 19, 20, DBUpdate.version].contains(data['database_version']) || data['created_at'] is! String
         || DateTime.tryParse(data['created_at']) == null) {
       throw const FormatException('Invalid backup or incompatible app/database version.');
     }
@@ -63,7 +63,6 @@ class AppBackup {
     final settings = data['settings'];
     if (data['database_version'] == 18 && rows is Map && !rows.containsKey('search_site')) {
       rows['search_site'] = SearchSite.defaults.map((site) => site.toJson()).toList();
-      data['database_version'] = DBUpdate.version;
     }
     // Backups created before migration history was included have no rows to restore.
     if (rows is Map && !rows.containsKey('r18_migration')) rows['r18_migration'] = [];
@@ -79,8 +78,10 @@ class AppBackup {
             || row.values.any((value) => value != null && value is! String && value is! num)) {
           throw FormatException('Invalid row in $table.');
         }
+        if (table == 'videos' && data['database_version'] < 21) row['auto_hidden'] = 0;
       }
     }
+    data['database_version'] = DBUpdate.version;
     for (final entry in settings.entries) {
       final key = entry.key, value = entry.value;
       if (value == null) continue;

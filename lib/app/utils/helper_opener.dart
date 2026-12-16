@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:kana_kit/kana_kit.dart';
+// ignore: depend_on_referenced_packages
+import 'package:material_ui/material_ui.dart' as chewie_material show Theme;
 import 'package:overlayment/overlayment.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher_string.dart';
@@ -23,12 +25,15 @@ import '../core/app_translations.dart';
 import '../core/const.dart';
 import '../data/api/api_javtrailers.dart';
 import '../data/api/api_kuraku.dart';
+import '../data/database/_init_db.dart';
 import '../data/database/db_r18.dart';
 import '../data/database/db_search_site.dart';
 import '../data/database/db_videos.dart';
+import '../data/database/library_recovery.dart';
 import '../data/models/__kuraku_search_entity.dart';
 import '../data/models/videos_entity.dart';
 import '../modules/home/home_controller.dart';
+import '../modules/home/home_panel/home_panel_library_recovery.dart';
 import '../modules/home/home_panel/home_panel_video_info.dart';
 import '../modules/home/page_download/page_download_controller.dart';
 import '../modules/home/page_explore/page_explore_controller.dart';
@@ -51,6 +56,7 @@ import '../routes/app_pages.dart';
 import 'helper.dart';
 
 mixin HelperOpener {
+  static bool _recovering = false;
   static bool _openingInAppPlayer = false;
   // open folder
   static Future<void> openFolder(String path) async {
@@ -76,14 +82,49 @@ mixin HelperOpener {
       return path.isNotEmpty && File(path).existsSync();
     }).toList();
     if (playableVideos.isEmpty) {
-      await HelperToast.warn('No playable video found. Check your external drive connection.'.tr);
+      if (videos.isNotEmpty && Get.isRegistered<DBService>() && (videos.first.id ?? '').isNotEmpty) {
+        await openVideoFile(videos.first, playlist: videos);
+      } else {
+        await HelperToast.warn('No playable video found. Check your external drive connection.'.tr);
+      }
       return;
     }
     await openVideoFile(playableVideos.first, playlist: playableVideos);
   }
 
-  // open video file -> direct default video player
+  static Future<bool> ensureVideoAvailable(Videos video) async {
+    if (!Get.isRegistered<DBService>() || (video.id ?? '').isEmpty) return true;
+    if (_recovering) return false;
+    _recovering = true;
+    try {
+      if ((video.rootPath ?? '').isNotEmpty) {
+        final current = await DBVideos.getTrackedByID(video.id!);
+        if (current == null) {
+          await HelperToast.warn('Video is no longer in the library.'.tr);
+          return false;
+        }
+        video.videoPath = current.videoPath;
+        video.rootPath = current.rootPath;
+      }
+      final path = video.videoPath ?? '';
+      if (path.isEmpty) return false;
+      final available = await VideoRecoveryDialog.readable(path);
+      final replaced = available && await LibraryRecovery.replaced(path);
+      if (available && !replaced) return true;
+      if (Get.context == null) return false;
+      return await showDialog<bool>(context: Get.context!,
+        builder: (_) => VideoRecoveryDialog(video: video, replaced: replaced)) == true;
+    } catch (e) {
+      AppLog.logW('[Library] Playback check failed: $e');
+      await HelperToast.warn('Could not reconnect video. Try again.'.tr);
+      return false;
+    } finally {
+      _recovering = false;
+    }
+  }
+
   static Future<void> openVideoFile(Videos video, {List<Videos>? playlist}) async {
+    if (!await ensureVideoAvailable(video)) return;
     final _defaultPlayer = AppPref.getDefaultPlayer();
 
     if (_defaultPlayer == 'In App') {
@@ -709,30 +750,23 @@ mixin HelperOpener {
           final padding = MediaQuery.paddingOf(context);
           // Keep room for playback controls on portrait trailers.
           final ratio = max(16 / 9, controller.value.aspectRatio);
-          final availableHeight = max(0.0, size.height - padding.vertical - MediaQuery.viewInsetsOf(context).vertical - 76);
+          final availableHeight = max(0.0, size.height - padding.vertical - MediaQuery.viewInsetsOf(context).vertical - 168);
           final width = max(0.0, min(960.0, min(size.width - padding.horizontal - 32, availableHeight * ratio)));
           return AppDialog(
             child: SizedBox(width: width, child: Column(mainAxisSize: MainAxisSize.min, children: [
-              SizedBox(height: 44, child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(children: [
-                  Text('Trailer'.tr, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 12),
-                  if ((video.videoCode ?? '').isNotEmpty) ...[
-                    Text(video.videoCode!, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(child: Text(HelperDecensor.decensor(video.title ?? ''), maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: AppColor.muted))),
-                  const SizedBox(width: 8),
-                  AppIconButton(tooltip: 'Close'.tr, icon: const Icon(Icons.close, size: AppStyle.iconSize),
-                    onPressed: () => Get.back()),
-                ]),
+              Padding(padding: const EdgeInsets.all(16), child: AppDialogHeader(
+                icon: Icons.play_circle_outline,
+                title: 'Trailer'.tr,
+                subtitle: HelperDecensor.decensor('${video.videoCode ?? ''} ${video.title ?? ''}').trim(),
+                subtitleMaxLines: 2,
               )),
-              SizedBox(width: width, height: width / ratio,
+              Flexible(child: SizedBox(width: width, height: width / ratio,
                 // Chewie adds a full-video scrim on non-iOS themes.
-                child: Theme(data: Theme.of(context).copyWith(platform: TargetPlatform.iOS),
-                  child: ColoredBox(color: Colors.black, child: Chewie(controller: chewie!)))),
+                child: chewie_material.Theme(data: chewie_material.Theme.of(context).copyWith(platform: TargetPlatform.iOS),
+                  child: ColoredBox(color: Colors.black, child: Chewie(controller: chewie!))))),
+              Padding(padding: const EdgeInsets.all(12), child: Align(alignment: Alignment.centerRight, child: Tooltip(message: 'Close'.tr, child: AppButton(
+                variant: AppButtonVariant.outlined, label: 'Close'.tr, onPressed: () => Get.back(),
+              )))),
             ])),
           );
         },
@@ -1168,20 +1202,13 @@ class _VideoFilterDialogState extends State<_VideoFilterDialog> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 18, 12, 16),
-              child: Row(children: [
-                Container(
-                  padding: const EdgeInsets.all(9),
-                  decoration: BoxDecoration(color: AppColor.selected, borderRadius: BorderRadius.circular(10)),
-                  child: HugeIcon(icon: HugeIcons.strokeRoundedFilter, size: AppStyle.iconSize, color: AppColor.onSelected),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Filter'.tr, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: AppColor.text)),
-                  SizedBox(height: 3),
-                  Text('Find exactly what you’re looking for'.tr, style: TextStyle(fontSize: 11, color: _muted)),
-                ])),
-                AppIconButton(tooltip: 'Cancel'.tr, onPressed: () => Navigator.pop(context), icon: HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: AppStyle.iconSize, color: _muted)),
-              ]),
+              child: AppDialogHeader(
+                icon: Icons.filter_list,
+                title: 'Filter'.tr,
+                subtitle: 'Narrow the results with the filters below.'.tr,
+                trailing: AppIconButton(tooltip: 'Cancel'.tr, onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close)),
+              ),
             ),
             Flexible(
               child: SingleChildScrollView(
@@ -1384,28 +1411,21 @@ class _VideoFilterDialogState extends State<_VideoFilterDialog> {
             ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(color: AppColor.container, border: Border(top: BorderSide(color: AppColor.border))),
+              decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColor.border))),
               child: Row(children: [
                 AppButton(
-                  style: TextButton.styleFrom(foregroundColor: _muted, textStyle: TextStyle(fontSize: 12)),
+                  variant: AppButtonVariant.outlined,
                   onPressed: _reset,
                   child: Text('Reset'.tr),
                 ),
                 const Spacer(),
                 AppButton(
-                  style: TextButton.styleFrom(foregroundColor: AppColor.text, textStyle: TextStyle(fontSize: 12)),
+                  variant: AppButtonVariant.outlined,
                   onPressed: () => Navigator.pop(context),
                   child: Text('Cancel'.tr),
                 ),
                 const SizedBox(width: 8),
-                AppButton(variant: AppButtonVariant.filled,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                    textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    padding: const EdgeInsets.symmetric(horizontal: 22),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
+                AppButton(variant: AppButtonVariant.outlined, isLabelBold: true,
                   onPressed: _apply,
                   child: Text('Apply'.tr),
                 ),

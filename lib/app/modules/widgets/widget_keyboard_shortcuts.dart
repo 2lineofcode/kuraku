@@ -2,12 +2,10 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
-import 'package:hugeicons/hugeicons.dart';
 
 import '../../core/app_color.dart';
 import '../../core/app_shortcut.dart';
 import 'widget_controls.dart';
-import 'widget_style.dart';
 import 'widget_surfaces.dart';
 
 class KeyboardShortcutsPanel extends StatefulWidget {
@@ -158,17 +156,11 @@ class _KeyboardShortcutsPanelState extends State<KeyboardShortcutsPanel> {
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: AppColor.selected, borderRadius: BorderRadius.circular(AppStyle.radius)),
-                child: HugeIcon(icon: HugeIcons.strokeRoundedKeyboard, size: 20, color: AppColor.text),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Text('Keyboard Shortcuts'.tr, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
-              const SizedBox(width: 8),
-              AppIconButton(tooltip: 'Close'.tr, icon: const Icon(Icons.close, size: AppStyle.iconSize), onPressed: widget.onClose),
-            ]),
+            AppDialogHeader(
+              icon: Icons.keyboard_outlined,
+              title: 'Keyboard Shortcuts'.tr,
+              subtitle: 'Find shortcuts by area of the app.'.tr,
+            ),
             const SizedBox(height: 16),
             CupertinoSlidingSegmentedControl<String>(
               groupValue: _tab,
@@ -219,6 +211,10 @@ class _KeyboardShortcutsPanelState extends State<KeyboardShortcutsPanel> {
                 if (group.key != groups.keys.last) const SizedBox(height: 16),
               ],
             ]))),
+            const SizedBox(height: 12),
+            Align(alignment: Alignment.centerRight, child: Tooltip(message: 'Close'.tr, child: AppButton(
+              variant: AppButtonVariant.outlined, label: 'Close'.tr, onPressed: widget.onClose,
+            ))),
           ]),
         ),
       )),

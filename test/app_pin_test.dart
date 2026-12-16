@@ -16,6 +16,7 @@ import 'package:kuraku/app/core/app_pin.dart';
 import 'package:kuraku/app/core/app_pref.dart';
 import 'package:kuraku/app/core/app_setting.dart';
 import 'package:kuraku/app/core/app_startup.dart';
+import 'package:kuraku/app/core/mac_video_files.dart';
 import 'package:kuraku/app/modules/home/page_settings/page_settings_controller.dart';
 import 'package:kuraku/app/modules/home/page_settings/page_settings_view.dart';
 import 'package:kuraku/app/modules/player/player_controller.dart';
@@ -26,7 +27,7 @@ import 'package:overlayment/overlayment.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import 'package:super_native_extensions/src/native/context.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
 class _Preferences implements GetSecureStorage {
   final values = <String, dynamic>{};
@@ -68,9 +69,31 @@ class _Settings extends PageSettingsController {
 }
 
 class _WindowSettings extends AppSettingService {
+  _WindowSettings({super.desktopWindow});
+
   int homeRestores = 0;
   @override
   Future<void> setupStandaloneHomeWindow() async { homeRestores++; }
+}
+
+class _Window extends Fake implements WindowManager {
+  final closeCalls = <Object>[];
+  bool preventClose = false;
+
+  @override
+  void addListener(WindowListener listener) {}
+
+  @override
+  void removeListener(WindowListener listener) {}
+
+  @override
+  Future<void> setPreventClose(bool value) async {
+    preventClose = value;
+    closeCalls.add(value);
+  }
+
+  @override
+  Future<void> close() async => closeCalls.add('close');
 }
 
 class _SlowPlayer extends StandalonePlayerController {
@@ -83,10 +106,17 @@ class _SlowPlayer extends StandalonePlayerController {
   }
 }
 
+class _RecordingPlayer extends StandalonePlayerController {
+  final opened = <String>[];
+
+  @override
+  Future<void> openFiles(List<String> paths) async => opened.addAll(paths);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final pref = _Preferences();
-  var preventClose = false;
+  late _Window window;
   setUpAll(() {
     final dropContext = MockMessageChannelContext();
     dropContext.registerMockMethodCallHandler('DropManager', (_) async => null);
@@ -107,6 +137,9 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(onPressed(), isNull);
       expect(tester.widget<AppDialogAction>(find.widgetWithText(AppDialogAction, 'Cancel')).onPressed, isNull);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      expect(action, findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(action, findsOneWidget);
@@ -116,24 +149,15 @@ void main() {
   }
   setUp(() {
     Get.testMode = true;
-    preventClose = false;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('window_manager'), (call) async {
-        if (call.method == 'setPreventClose') preventClose = call.arguments['isPreventClose'] as bool;
-        return null;
-      },
-    );
+    window = _Window();
     PackageInfo.setMockInitialValues(appName: 'KuraKu', packageName: 'kuraku', version: '1.2.3', buildNumber: '456', buildSignature: '');
     pref.values.clear();
     pref.failWrite = false;
     pref.failQueuedSave = false;
-    Get.put<AppSettingService>(AppSettingService()..pref = pref);
+    Get.put<AppSettingService>(AppSettingService(desktopWindow: window)..pref = pref);
   });
   tearDown(() {
     Get.reset(); Get.clearTranslations(); Get.locale = null; Get.fallbackLocale = null;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('window_manager'), null,
-    );
   });
 
   Future<void> revealPin(WidgetTester tester, {bool meta = true, bool alt = true}) async {
@@ -198,8 +222,8 @@ void main() {
     expect(tester.widget<Switch>(toggle).value, isFalse);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(find.byType(CupertinoAlertDialog), findsOneWidget);
-    expect(find.byType(CupertinoDialogAction), findsNWidgets(2));
+    expect(find.byType(AppDialog), findsOneWidget);
+    expect(find.byType(OutlinedButton), findsNWidgets(2));
     expect(find.text('New PIN (4–8 digits)'), findsOneWidget);
     await tester.enterText(find.byType(AppTextField).at(0), '12ab34');
     expect(tester.widget<AppTextField>(find.byType(AppTextField).at(0)).controller!.text, '1234');
@@ -232,6 +256,68 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Default video player dialog keeps formats visible while applying a choice', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final applying = Completer<void>();
+    final defaults = ['mp4', 'mov'];
+    messenger.setMockMethodCallHandler(MacVideoFiles.channel, (call) async {
+      if (call.method == 'defaultFormats') return List<String>.of(defaults);
+      expect(call.method, 'setDefaultFormat');
+      expect(call.arguments, 'mkv');
+      await applying.future;
+      defaults.add('mkv');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(MacVideoFiles.channel, null));
+    Get.put<PageSettingsController>(_Settings());
+    await tester.pumpWidget(const GetMaterialApp(home: Scaffold(body: PageSettingsView())));
+    final open = find.text('Set as default video player');
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppDialog), findsOneWidget);
+    final heading = find.byType(AppDialogHeader);
+    final icon = find.descendant(of: heading, matching: find.byIcon(CupertinoIcons.play_rectangle));
+    final title = find.descendant(of: heading, matching: find.text('Default video player'));
+    final subtitle = find.descendant(of: heading, matching: find.text('Choose which formats open in KuraKu from Finder.'));
+    expect(tester.getRect(icon).right, lessThan(tester.getRect(title).left));
+    expect(tester.getRect(title).bottom, lessThan(tester.getRect(subtitle).top));
+    expect(tester.getRect(subtitle).bottom, lessThan(tester.getRect(find.text('MP4')).top));
+    expect(tester.getRect(find.text('MOV')).bottom, lessThan(tester.getRect(find.text('Done')).top));
+    expect(find.text('KuraKu is default'), findsNWidgets(2));
+    final setDefault = find.widgetWithText(AppButton, 'Set as default');
+    expect(tester.widget<AppButton>(setDefault).variant, AppButtonVariant.outlined);
+    await tester.tap(setDefault);
+    await tester.pumpAndSettle();
+    expect(find.text('Applying…'), findsOneWidget);
+    expect(find.text('MP4'), findsOneWidget);
+    expect(find.text('MOV'), findsOneWidget);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Applying…'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Applying…'), findsOneWidget);
+    applying.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('KuraKu is default'), findsNWidgets(3));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppDialog), findsNothing);
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppDialog), findsNothing);
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppDialog), findsNothing);
+  }, skip: !Platform.isMacOS);
+
   testWidgets('Gate hides PIN behind the exact shortcut, unlocks content and locks again for a new session', (tester) async {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
@@ -239,7 +325,7 @@ void main() {
     var libraryInitializations = 0;
     Widget gate() => AppPinGate(child: AppStartup(
       initialize: () async {
-        expect(preventClose, isFalse, reason: 'Library startup must remain closable before its own listener is ready');
+        expect(window.preventClose, isFalse, reason: 'Library startup must remain closable before its own listener is ready');
         libraryInitializations++;
       },
       child: Builder(builder: (_) {
@@ -331,10 +417,11 @@ void main() {
     expect(find.byType(AppTextField), findsNothing);
     await revealPin(tester);
     expect(find.byType(AppConfirmDialog), findsOneWidget);
+    expect(tester.getSize(find.byType(AppDialogHeader)).width, lessThan(280));
     expect(tester.widget<AppTextField>(find.byType(AppTextField)).obscureText, isTrue);
     await revealPin(tester);
     expect(find.byType(AppConfirmDialog), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
     expect(find.byType(AppTextField), findsNothing);
     expect(builds, 0);
@@ -382,39 +469,94 @@ void main() {
     expect(find.byType(AppTextField), findsNothing);
     expect(find.text('Private content'), findsNothing);
     expect(builds, 1);
-    final closeCalls = <MethodCall>[];
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('window_manager'), (call) async { closeCalls.add(call); return null; },
-    );
+    window.closeCalls.clear();
     final listener = tester.state(find.byType(AppPinGate)) as WindowListener;
     listener.onWindowClose();
     listener.onWindowClose();
     await tester.pumpAndSettle();
     expect(Get.isRegistered<StandalonePlayerController>(), isFalse);
-    expect(closeCalls.map((call) => call.method), ['setPreventClose', 'close']);
-    expect(closeCalls.first.arguments, {'isPreventClose': false});
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('window_manager'), null,
-    );
+    expect(window.closeCalls, [false, 'close']);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Finder launch opens standalone before initializing the library with PIN off', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final files = MacVideoFiles();
+    messenger.setMockMethodCallHandler(MacVideoFiles.channel, (_) async => ['/tmp/example.mp4']);
+    addTearDown(() {
+      MacVideoFiles.channel.setMethodCallHandler(null);
+      messenger.setMockMethodCallHandler(MacVideoFiles.channel, null);
+      files.dispose();
+    });
+    await files.connect();
+    final player = Get.put<StandalonePlayerController>(_RecordingPlayer(), permanent: true) as _RecordingPlayer;
+    var libraryInitializations = 0;
+    await tester.pumpWidget(AppPinGate(videoFiles: files, child: AppStartup(
+      initialize: () async { libraryInitializations++; },
+      child: const Text('Library initialized', textDirection: TextDirection.ltr),
+    )));
+    await tester.pumpAndSettle();
+    expect(player.opened, ['/tmp/example.mp4']);
+    expect(libraryInitializations, 0);
+    expect(find.byType(StandalonePlayerView), findsOneWidget);
+
+    await tester.tap(find.text('Open library'));
+    await tester.pumpAndSettle();
+    expect(libraryInitializations, 1);
+    expect(find.text('Library initialized'), findsOneWidget);
+    expect(Get.isRegistered<StandalonePlayerController>(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Finder opens standalone over the library and returns to the existing route', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final files = MacVideoFiles();
+    messenger.setMockMethodCallHandler(MacVideoFiles.channel, (_) async => []);
+    addTearDown(() {
+      MacVideoFiles.channel.setMethodCallHandler(null);
+      messenger.setMockMethodCallHandler(MacVideoFiles.channel, null);
+      files.dispose();
+    });
+    await files.connect();
+    final player = Get.put<StandalonePlayerController>(_RecordingPlayer(), permanent: true) as _RecordingPlayer;
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(AppPinGate(videoFiles: files, child: Builder(builder: (context) {
+      return MaterialApp(
+        navigatorKey: navigator,
+        home: const Text('Library route'),
+        builder: (_, child) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => AppPinGate.libraryReady(context, navigator.currentState));
+          return child!;
+        },
+      );
+    })));
+    await tester.pumpAndSettle();
+
+    await messenger.handlePlatformMessage(MacVideoFiles.channel.name,
+      const StandardMethodCodec().encodeMethodCall(const MethodCall('open', ['/tmp/example.mkv'])), null);
+    await tester.pumpAndSettle();
+    expect(player.opened, ['/tmp/example.mkv']);
+    expect(find.byType(StandalonePlayerView), findsOneWidget);
+    expect(find.text('Library route'), findsNothing);
+
+    await tester.tap(find.text('Open library'));
+    await tester.pumpAndSettle();
+    expect(find.text('Library route'), findsOneWidget);
+    expect(Get.isRegistered<StandalonePlayerController>(), isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('locked player can rebuild while shutdown is pending', (tester) async {
     await tester.runAsync(() => AppPref.setAppPin('1234'));
     final player = Get.put<StandalonePlayerController>(_SlowPlayer(), permanent: true) as _SlowPlayer;
-    final closeCalls = <MethodCall>[];
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('window_manager'), (call) async { closeCalls.add(call); return null; },
-    );
     try {
       await tester.pumpWidget(const AppPinGate(child: Text('Private content')));
       await tester.pumpAndSettle();
       final listener = tester.state(find.byType(AppPinGate)) as WindowListener;
       listener.onWindowClose();
       await tester.pump();
-      expect(closeCalls.map((call) => call.method), ['setPreventClose']);
-      expect(closeCalls.single.arguments, {'isPreventClose': true});
+      expect(window.closeCalls, [true]);
       expect(Get.isRegistered<StandalonePlayerController>(), isFalse);
       final reassembly = tester.binding.reassembleApplication();
       await tester.pump();
@@ -424,18 +566,14 @@ void main() {
     } finally {
       player.releasing.complete();
       await tester.pumpAndSettle();
-      expect(closeCalls.map((call) => call.method), ['setPreventClose', 'setPreventClose', 'close']);
-      expect(closeCalls[1].arguments, {'isPreventClose': false});
+      expect(window.closeCalls, [true, false, 'close']);
       await tester.pumpWidget(const SizedBox.shrink());
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel('window_manager'), null,
-      );
     }
   });
 
   testWidgets('leaving native fullscreen restores only the standalone home window', (tester) async {
     await Get.delete<AppSettingService>(force: true);
-    final settings = _WindowSettings()..pref = pref;
+    final settings = _WindowSettings(desktopWindow: window)..pref = pref;
     Get.put<AppSettingService>(settings);
     await tester.runAsync(() => AppPref.setAppPin('1234'));
     await tester.pumpWidget(const AppPinGate(child: SizedBox.shrink()));
@@ -455,13 +593,6 @@ void main() {
   testWidgets('closing during PIN verification never initializes the library', (tester) async {
     await tester.runAsync(() => AppPref.setAppPin('1234'));
     var libraryInitializations = 0;
-    final closeCalls = <MethodCall>[];
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('window_manager'), (call) async { closeCalls.add(call); return null; },
-    );
-    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('window_manager'), null,
-    ));
     await tester.pumpWidget(AppPinGate(child: AppStartup(
       initialize: () async { libraryInitializations++; },
       child: GetMaterialApp(home: const Text('Private content')),
@@ -480,7 +611,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(libraryInitializations, 0);
     expect(find.text('Private content'), findsNothing);
-    expect(closeCalls.map((call) => call.method), ['setPreventClose', 'setPreventClose', 'close']);
+    expect(window.closeCalls, [true, false, 'close']);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

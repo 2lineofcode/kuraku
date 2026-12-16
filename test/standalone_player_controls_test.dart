@@ -132,6 +132,10 @@ void main() {
     expect(controller.position.value, const Duration(seconds: 60));
     await tester.tap(find.byTooltip('Chapters'));
     await tester.pumpAndSettle();
+    expect(find.descendant(
+      of: find.widgetWithText(MenuItemButton, '01:00  Second part'),
+      matching: find.byIcon(CupertinoIcons.check_mark),
+    ), findsOneWidget);
     await tester.tap(find.text('Next chapter (Shift + 2)'));
     await tester.pumpAndSettle();
     expect(controller.position.value, const Duration(seconds: 120));

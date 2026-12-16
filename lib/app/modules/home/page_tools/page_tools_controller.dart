@@ -5,7 +5,7 @@ import 'package:ex_kit/ex.dart';
 import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/media_information_session.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart' show IconButton;
+import 'package:flutter/material.dart' show Icons, IconButton, showDialog;
 import 'package:flutter/services.dart';
 import 'package:flutter_list_view/flutter_list_view.dart';
 import 'package:get/get.dart';
@@ -138,7 +138,7 @@ class PageToolsController extends GetxController with StateMixin, LocalVideoSele
   Future<void> refreshDeletedItemsMenu() async {
     final request = ++_deletedMenuRequest;
     try {
-      final deleted = await DBVideos.getAll(includeDeleted: true, where: 'is_deleted = 1', limit: 1);
+      final deleted = await DBVideos.getDeleted(limit: 1);
       if (isClosed || request != _deletedMenuRequest) return;
       if (deleted.isNotEmpty) {
         if (!menus.contains(kDeletedItems)) menus.insert(2, kDeletedItems);
@@ -197,6 +197,7 @@ class PageToolsController extends GetxController with StateMixin, LocalVideoSele
   // ** part: advance search
   // -> left part
   final currentFilterBy = kSeries.obs;
+  final advancedBrowseVisible = true.obs;
   final tecFilterSearchLeft = TextEditingController();
   final fnFilterSearchLeft = FocusNode();
 
@@ -564,11 +565,26 @@ class PageToolsController extends GetxController with StateMixin, LocalVideoSele
   Future<void> addTodo() async {
     final tecTodo = TextEditingController();
     final fnTodo = FocusNode();
+    final saving = false.obs;
 
     fnTodo.requestFocus();
 
-    AppConfirmDialog.show(
-      title: Text('New Todo'.tr, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold), textAlign: TextAlign.left).pOnly(bottom: 16),
+    Future<void> save(BuildContext context, String value) async {
+      if (saving.value) return;
+      saving.value = true;
+      try {
+        await DBActivity.addTodo(value);
+        await getTodos();
+        if (context.mounted) Navigator.pop(context);
+      } finally {
+        if (context.mounted) saving.value = false;
+      }
+    }
+
+    await showDialog<void>(context: Get.context!, builder: (context) => Obx(() => PopScope(canPop: !saving.value, child: AppConfirmDialog(
+      icon: Icons.checklist,
+      subtitle: 'Add a note or video code to your list.'.tr,
+      title: 'New Todo'.tr,
       content: ConstrainedBox(
         constraints: BoxConstraints(minHeight: 30),
         child: AppTextField(
@@ -576,26 +592,17 @@ class PageToolsController extends GetxController with StateMixin, LocalVideoSele
           focusNode: fnTodo,
           style: TextStyle(color: AppColor.text),
           placeholder: 'TODO'.tr,
-          onSubmitted: (value) async {
-            final newTodo = Activity(type: kActivityTypeTodo, content: value);
-            await DBActivity.addTodo(newTodo.content ?? '');
-            await getTodos();
-            Get.back();
-          },
+          enabled: !saving.value,
+          onSubmitted: (value) => save(context, value),
         ).pOnly(bottom: 8),
       ),
       actions: [
         AppDialogAction(
           child: Text('Save'.tr, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-          onPressed: () async {
-            final newTodo = Activity(type: kActivityTypeTodo, content: tecTodo.text);
-            await DBActivity.addTodo(newTodo.content ?? '');
-            await getTodos();
-            Get.back();
-          },
+          onPressed: saving.value ? null : () => save(context, tecTodo.text),
         ),
       ],
-    );
+    ))));
   }
 
   // ────────────────────────────────────────────────────────────────

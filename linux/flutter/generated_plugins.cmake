@@ -5,14 +5,11 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   audioplayers_linux
   ffmpeg_kit_flutter_new
-  hotkey_manager_linux
   irondash_engine_context
   media_kit_libs_linux
-  media_kit_video
-  screen_retriever_linux
   super_native_extensions
   url_launcher_linux
-  window_manager
+  media_kit_video
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

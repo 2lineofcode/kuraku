@@ -41,7 +41,7 @@ class _Database implements Database {
   Future<List<Map<String, Object?>>> query(String table, {bool? distinct, List<String>? columns, String? where,
       List<Object?>? whereArgs, String? groupBy, String? having, String? orderBy, int? limit, int? offset}) async {
     if (failLoad) throw StateError('Read failed');
-    expect(where, 'is_deleted = 1');
+    expect(where, 'is_deleted = 1 AND auto_hidden = 0');
     return rows.where((row) => row['is_deleted'] == 1).take(limit ?? rows.length)
       .map((row) => Map<String, Object?>.from(row)).toList();
   }
@@ -59,7 +59,7 @@ class _Database implements Database {
 
   @override
   Future<int> delete(String table, {String? where, List<Object?>? whereArgs}) async {
-    expect(where, anyOf('id = ? AND is_deleted = 1', 'is_deleted = 1'));
+    expect(where, anyOf('id = ? AND is_deleted = 1 AND auto_hidden = 0', 'is_deleted = 1 AND auto_hidden = 0'));
     writes++;
     await restoring?.future;
     if (failDelete) throw StateError('Delete failed');
@@ -133,12 +133,12 @@ void main() {
         expect(find.textContaining(locale == 'en' ? 'hidden by search' : 'tersembunyi oleh pencarian'), findsOneWidget);
       }
       await showConfirmation();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, cancel));
+      await tester.tap(find.widgetWithText(OutlinedButton, cancel));
       await tester.pumpAndSettle();
       expect(db.writes, 0);
       db.failDelete = true;
       await showConfirmation();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, label));
+      await tester.tap(find.widgetWithText(OutlinedButton, label));
       await tester.pumpAndSettle();
       expect(db.rows, hasLength(3));
       expect(find.text(locale == 'en' ? 'Could not delete all deleted items. Try again.'
@@ -146,7 +146,7 @@ void main() {
       db.failDelete = false;
       db.restoring = Completer<void>();
       await showConfirmation();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, label));
+      await tester.tap(find.widgetWithText(OutlinedButton, label));
       await tester.pumpAndSettle();
       expect(tester.widget<AppButton>(find.widgetWithText(AppButton, 'Refresh'.tr)).onPressed, isNull);
       expect(tester.widget<AppButton>(find.widgetWithText(AppButton, 'Restore record'.tr)).onPressed, isNull);
@@ -192,11 +192,11 @@ void main() {
       await tester.tap(find.widgetWithText(AppButton, 'Delete permanently'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Files still on disk'), findsOneWidget);
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Delete permanently'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Delete permanently'));
     }
     await tester.tap(find.widgetWithText(AppButton, 'Delete permanently'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Cancel'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
     await tester.pumpAndSettle();
     expect(db.writes, 0);
     db.failDelete = true;

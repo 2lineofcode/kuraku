@@ -52,8 +52,10 @@ class _DependencyGuideState extends State<DependencyGuide> {
   }
 
   @override
-  Widget build(BuildContext context) => AppDialog(
-    title: Text('Install missing dependencies'.tr),
+  Widget build(BuildContext context) => PopScope(canPop: !_checking, child: AppDialog(
+    icon: Icons.extension_outlined,
+    subtitle: 'Review the components KuraKu needs.'.tr,
+    title: 'Install missing dependencies'.tr,
     content: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Text((widget.onContinue == null
         ? 'Restore the dependencies below, then check again to open KuraKu.'
@@ -70,9 +72,9 @@ class _DependencyGuideState extends State<DependencyGuide> {
       ),
     ]),
     actions: [
-      if (widget.onContinue != null) AppButton(onPressed: _checking ? null : widget.onContinue, child: Text('Continue'.tr)),
-      AppButton(onPressed: _checking ? null : _recheck,
+      if (widget.onContinue != null) AppButton(variant: AppButtonVariant.outlined, onPressed: _checking ? null : widget.onContinue, child: Text('Continue'.tr)),
+      AppButton(variant: AppButtonVariant.outlined, onPressed: _checking ? null : _recheck,
         child: _checking ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : Text('Check again'.tr)),
     ],
-  );
+  ));
 }

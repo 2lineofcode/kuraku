@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:ffi' as ffi;
+import 'dart:io' show Platform;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:ex_kit/ex.dart';
@@ -17,7 +18,7 @@ import 'package:media_kit/src/player/native/core/native_library.dart';
 import 'package:media_kit/src/player/native/utils/native_reference_holder.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:toastification/toastification.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
 import 'app/core/app_dependencies.dart';
 import 'app/core/app_identity.dart';
@@ -29,6 +30,7 @@ import 'app/core/app_scroll_behavior.dart';
 import 'app/core/app_setting.dart';
 import 'app/core/app_startup.dart';
 import 'app/core/app_translations.dart';
+import 'app/core/mac_video_files.dart';
 import 'app/data/database/_init_db.dart';
 import 'app/data/database/app_backup.dart';
 import 'app/data/database/db_search_site.dart';
@@ -38,6 +40,7 @@ import 'app/modules/home/page_chat/page_chat_controller.dart';
 import 'app/modules/home/page_settings/app_update_dialog.dart';
 import 'app/modules/home/page_settings/page_settings_controller.dart';
 import 'app/modules/home/page_sqleditor/page_sqleditor_controller.dart';
+import 'app/modules/standalone_player/standalone_player_controller.dart';
 import 'app/modules/widgets/widget_dependency_guide.dart';
 import 'app/modules/widgets/widget_style.dart';
 import 'app/modules/widgets/widget_surfaces.dart';
@@ -50,16 +53,17 @@ import 'env.g.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  final videoFiles = Platform.isMacOS ? MacVideoFiles() : null;
   runApp(AppStartup(
-    initialize: _initializeApp,
-    child: AppPinGate(child: AppStartup(
+    initialize: () => _initializeApp(videoFiles),
+    child: AppPinGate(videoFiles: videoFiles, child: AppStartup(
       initialize: _initializeLibrary,
       child: const Kuraku(),
     )),
   ));
 }
 
-Future<void> _initializeApp() async {
+Future<void> _initializeApp(MacVideoFiles? videoFiles) async {
   final sw = Stopwatch()..start();
   final settings = AppSettingService();
   await settings.setupDesktop();
@@ -70,6 +74,11 @@ Future<void> _initializeApp() async {
   await hotKeyManager.unregisterAll();
   await Get.putAsync(() => settings.init(), permanent: true);
   Get.put(StandalonePlayerHistory(settings.appPath), permanent: true);
+  try {
+    await videoFiles?.connect();
+  } catch (e) {
+    AppLog.logW('Could not register Finder video opens: $e');
+  }
   AppLog.logD('Startup settings ready: ${sw.elapsedMilliseconds}ms');
 }
 
@@ -107,6 +116,9 @@ Future<bool> flushBeforeExit() async {
       if (sql.saveError.value.isNotEmpty) throw StateError(sql.saveError.value);
     }
     await WatchSessionTracker.flushAll();
+    if (Get.isRegistered<StandalonePlayerController>()) {
+      await Get.find<StandalonePlayerController>().shutdown();
+    }
     return true;
   } catch (e) {
     AppLog.logE('Could not save pending activity before exit: $e');
@@ -165,6 +177,7 @@ class _KurakuState extends State<Kuraku> with WindowListener {
         defaultTransition: Transition.fadeIn,
         debugShowCheckedModeBanner: false,
         onReady: () {
+          if (mounted) AppPinGate.libraryReady(context, Get.key.currentState);
           Get.find<AppSettingService>().refreshTheme();
           unawaited(_initializeHotkeys());
           unawaited(_initializeNotifications());
@@ -238,7 +251,9 @@ class _KurakuState extends State<Kuraku> with WindowListener {
       AppLog.logW('!!! Database `r18` not found...');
       AppConfirmDialog.show(
         isDismissible: false,
-        title: Text('Ups'.tr),
+        icon: Icons.storage_outlined,
+        subtitle: 'Install the catalog database to continue.'.tr,
+        title: 'Ups'.tr,
         content: Text('Database `r18` not found, to use all features of this app, click download & install first'.tr),
         actions: [
           AppDialogAction(

@@ -206,7 +206,7 @@ class _UiCatalogState extends State<UiCatalog> {
                         onPressed: () => showDialog<void>(
                           context: context,
                           builder: (context) => AppDialog(
-                            title: const Text('Edit profile'),
+                            title: 'Edit profile',
                             content: const AppTextField(placeholder: 'Your name'),
                             actions: [
                               AppButton(label: 'Cancel', onPressed: () => Navigator.pop(context)),
@@ -220,7 +220,7 @@ class _UiCatalogState extends State<UiCatalog> {
                         onPressed: () => showDialog<void>(
                           context: context,
                           builder: (context) => AppConfirmDialog(
-                            title: const Text('Delete this item?'),
+                            title: 'Delete this item?',
                             content: const Text('This action removes the selected item.'),
                             actions: [
                               AppDialogAction(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),

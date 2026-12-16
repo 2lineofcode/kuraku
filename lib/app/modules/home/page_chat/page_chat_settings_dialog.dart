@@ -45,7 +45,9 @@ class _PageChatSettingsDialogState extends State<PageChatSettingsDialog> {
   @override
   Widget build(BuildContext context) => PopScope(canPop: !saving, child: AppDialog(
     maxWidth: 440,
-    title: Text('AI settings'.tr),
+    icon: Icons.smart_toy_outlined,
+    subtitle: 'Configure the assistant used in Chat.'.tr,
+    title: 'AI settings'.tr,
     content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       for (final field in const {'provider': 'Provider', 'baseUrl': 'Base URL', 'model': 'Model', 'apiKey': 'API key'}.entries)
         Padding(padding: const EdgeInsets.only(bottom: 12), child: AppTextField(
@@ -59,7 +61,7 @@ class _PageChatSettingsDialogState extends State<PageChatSettingsDialog> {
       if (error != null) Text(error!.tr, style: const TextStyle(fontSize: 12, color: Colors.red)),
     ]),
     actions: [
-      AppButton(onPressed: saving ? null : () => Navigator.pop(context), child: Text('Cancel'.tr)),
+      AppButton(variant: AppButtonVariant.outlined, onPressed: saving ? null : () => Navigator.pop(context), child: Text('Cancel'.tr)),
       AppButton(variant: AppButtonVariant.outlined, onPressed: saving ? null : save, child: Text('Save'.tr)),
     ],
   ));

@@ -35,7 +35,21 @@ class PageToolsView extends GetView<PageToolsController> {
     return VStack(
       [
         // header
-        _buildMenu().h(30).pOnly(bottom: 16),
+        Row(children: [
+          Expanded(child: _buildMenu()),
+          Obx(() {
+            if (controller.currentMenuSelected.value != kAdvanceSearch) return const SizedBox.shrink();
+            final visible = controller.advancedBrowseVisible.value;
+            return Semantics(
+              toggled: visible,
+              child: AppIconButton(
+                tooltip: (visible ? 'Hide Browse panel' : 'Show Browse panel').tr,
+                icon: const HugeIcon(icon: HugeIcons.strokeRoundedSidebarLeft, size: AppStyle.iconSize),
+                onPressed: () => controller.advancedBrowseVisible.toggle(),
+              ),
+            );
+          }),
+        ]).h(30).pOnly(bottom: 16),
 
         buildResolutionScan(),
 
@@ -528,7 +542,11 @@ class PageToolsView extends GetView<PageToolsController> {
 
   Widget uiAdvanceSearch(BuildContext context) {
     return HStack([
-      _buildLeftPart(context).pOnly(right: 12),
+      Visibility(
+        visible: controller.advancedBrowseVisible.value,
+        maintainState: true,
+        child: _buildLeftPart(context).pOnly(right: 12),
+      ),
       _buildRightPart().expand(),
     ]).pOnly(left: 8);
   }
@@ -655,8 +673,13 @@ class PageToolsView extends GetView<PageToolsController> {
       return Container(
         decoration: ExDecorator.box(borderColor: AppColor.border, borderRadius: 4),
         child: ExUiErrorOrEmpty(
-          illustration: HugeIcon(icon: HugeIcons.strokeRoundedArrowLeftDouble, size: AppStyle.emptyIconSize).pOnly(bottom: 12),
-          message: 'Choose an actress, series, category or year to browse the R18 catalog.'.tr,
+          illustration: HugeIcon(
+            icon: controller.advancedBrowseVisible.value ? HugeIcons.strokeRoundedArrowLeftDouble : HugeIcons.strokeRoundedSidebarLeft,
+            size: AppStyle.emptyIconSize,
+          ).pOnly(bottom: 12),
+          message: (controller.advancedBrowseVisible.value
+            ? 'Choose an actress, series, category or year to browse the R18 catalog.'
+            : 'Show the Browse panel to choose a catalog group.').tr,
         ),
       );
     }

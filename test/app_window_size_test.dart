@@ -1,119 +1,146 @@
-import 'package:flutter/services.dart';
+import 'dart:io';
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuraku/app/core/app_setting.dart';
+import 'package:window_manager/legacy.dart';
 
-void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('window_manager');
-  const screenChannel = MethodChannel('dev.leanflutter.plugins/screen_retriever');
-  const display = {
-    'id': 'main', 'size': {'width': 1440.0, 'height': 900.0},
-    'visiblePosition': {'dx': 0.0, 'dy': 25.0}, 'visibleSize': {'width': 1440.0, 'height': 850.0},
-  };
-  final calls = <MethodCall>[];
-  var currentSize = const Size(560, 450);
+class _Window extends Fake implements WindowManager {
+  final calls = <Object>[];
+  var size = const Size(560, 450);
   var fullscreen = false;
   var maximized = false;
+  WindowOptions? startupOptions;
+
+  @override
+  Future<void> ensureInitialized() async {}
+
+  @override
+  Future<void> waitUntilReadyToShow([WindowOptions? options, VoidCallback? callback]) async {
+    startupOptions = options;
+  }
+
+  @override
+  Future<void> show({bool inactive = false}) async {}
+
+  @override
+  Future<void> focus() async {}
+
+  @override
+  Future<bool> isFullScreen() async {
+    calls.add('isFullScreen');
+    return fullscreen;
+  }
+
+  @override
+  Future<bool> isMaximized() async {
+    calls.add('isMaximized');
+    return maximized;
+  }
+
+  @override
+  Future<Size> getSize() async => size;
+
+  @override
+  Future<void> setSize(Size value, {bool animate = false}) async {
+    size = value;
+    calls.add(('setSize', value));
+  }
+
+  @override
+  Future<void> setMinimumSize(Size value) async => calls.add(('setMinimumSize', value));
+
+  @override
+  Future<void> center({bool animate = false}) async => calls.add(('center', size));
+
+  @override
+  Future<void> unmaximize() async {
+    maximized = false;
+    calls.add('unmaximize');
+  }
+
+  @override
+  Future<void> setFullScreen(bool value) async {
+    fullscreen = value;
+    calls.add(('setFullScreen', value));
+  }
+}
+
+void main() {
+  late _Window window;
+  late AppSettingService settings;
 
   setUp(() {
-    calls.clear();
-    fullscreen = false;
-    maximized = false;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
-      calls.add(call);
-      if (call.method == 'isFullScreen') return fullscreen;
-      if (call.method == 'isMaximized') return maximized;
-      if (call.method == 'getBounds') return {'x': 0.0, 'y': 0.0, 'width': currentSize.width, 'height': currentSize.height};
-      if (call.method == 'setBounds' && (call.arguments as Map).containsKey('width')) {
-        currentSize = Size(call.arguments['width'], call.arguments['height']);
-      }
-      return null;
-    });
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(screenChannel, (call) async => switch (call.method) {
-      'getPrimaryDisplay' => display,
-      'getAllDisplays' => {'displays': [display]},
-      'getCursorScreenPoint' => {'dx': 500.0, 'dy': 400.0},
-      _ => null,
-    });
+    window = _Window();
+    settings = AppSettingService(desktopWindow: window);
   });
-  tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(screenChannel, null);
+
+  test('desktop startup leaves the draggable native title bar in place on macOS', () async {
+    await settings.setupDesktop();
+    expect(window.startupOptions, isNotNull);
+    expect(window.startupOptions!.titleBarStyle, Platform.isMacOS ? isNull : TitleBarStyle.normal);
   });
 
   test('standalone playback expands and centers the compact window', () async {
-    currentSize = const Size(560, 450);
-    await AppSettingService().setupStandalonePlayerWindow();
-    expect(currentSize, const Size(1100, 700));
-    expect(calls.last.arguments, containsPair('x', 170.0));
-    expect(calls.last.arguments, containsPair('y', 100.0));
-    expect(calls.any((call) => call.method == 'setMinimumSize'), isFalse);
+    await settings.setupStandalonePlayerWindow();
+    expect(window.size, const Size(1100, 700));
+    expect(window.calls, ['isFullScreen', 'isMaximized', ('setSize', const Size(1100, 700)), ('center', const Size(1100, 700))]);
   });
 
   test('standalone playback preserves larger dimensions without shrinking the window', () async {
-    currentSize = const Size(1200, 600);
-    await AppSettingService().setupStandalonePlayerWindow();
-    expect(currentSize, const Size(1200, 700));
-    calls.clear();
-    await AppSettingService().setupStandalonePlayerWindow();
-    expect(calls.any((call) => call.method == 'setBounds'), isFalse);
+    window.size = const Size(1200, 600);
+    await settings.setupStandalonePlayerWindow();
+    expect(window.size, const Size(1200, 700));
+    window.calls.clear();
+    await settings.setupStandalonePlayerWindow();
+    expect(window.calls, ['isFullScreen', 'isMaximized']);
   });
 
   test('standalone playback leaves fullscreen and maximized windows alone', () async {
-    fullscreen = true;
-    await AppSettingService().setupStandalonePlayerWindow();
-    expect(calls.map((call) => call.method), ['isFullScreen']);
-    calls.clear();
-    fullscreen = false;
-    maximized = true;
-    await AppSettingService().setupStandalonePlayerWindow();
-    expect(calls.map((call) => call.method), ['isFullScreen', 'isMaximized']);
+    window.fullscreen = true;
+    await settings.setupStandalonePlayerWindow();
+    expect(window.calls, ['isFullScreen']);
+    window.calls.clear();
+    window.fullscreen = false;
+    window.maximized = true;
+    await settings.setupStandalonePlayerWindow();
+    expect(window.calls, ['isFullScreen', 'isMaximized']);
   });
 
   test('returning home restores and centers the default compact window', () async {
-    currentSize = const Size(1100, 700);
-    await AppSettingService().setupStandaloneHomeWindow();
-    expect(currentSize, const Size(560, 450));
-    expect(calls.last.arguments, containsPair('x', 440.0));
-    expect(calls.last.arguments, containsPair('y', 225.0));
+    window.size = const Size(1100, 700);
+    await settings.setupStandaloneHomeWindow();
+    expect(window.size, const Size(560, 450));
+    expect(window.calls.last, ('center', const Size(560, 450)));
   });
 
   test('returning home unmaximizes before restoring the default size', () async {
-    maximized = true;
-    currentSize = const Size(1440, 850);
-    await AppSettingService().setupStandaloneHomeWindow();
-    expect(calls.map((call) => call.method), ['isFullScreen', 'isMaximized', 'unmaximize', 'setBounds', 'getBounds', 'setBounds']);
-    expect(currentSize, const Size(560, 450));
+    window.maximized = true;
+    window.size = const Size(1440, 850);
+    await settings.setupStandaloneHomeWindow();
+    expect(window.calls, ['isFullScreen', 'isMaximized', 'unmaximize', ('setSize', const Size(560, 450)), ('center', const Size(560, 450))]);
+    expect(window.size, const Size(560, 450));
   });
 
   test('returning home exits native fullscreen before restoring compact bounds', () async {
-    fullscreen = true;
-    currentSize = const Size(1440, 900);
-    final settings = AppSettingService();
+    window.fullscreen = true;
+    window.size = const Size(1440, 900);
     await settings.setupStandaloneHomeWindow();
-    expect(calls.map((call) => call.method), ['isFullScreen', 'setFullScreen']);
-    expect(calls.last.arguments, containsPair('isFullScreen', false));
-    fullscreen = false;
+    expect(window.calls, ['isFullScreen', ('setFullScreen', false)]);
+    expect(window.size, const Size(1440, 900));
     await settings.setupStandaloneHomeWindow();
-    expect(currentSize, const Size(560, 450));
+    expect(window.size, const Size(560, 450));
   });
 
-  test('unlock expands the compact player then centers its new size in the visible screen area', () async {
-    currentSize = const Size(560, 450);
-    await AppSettingService().setupLibraryWindow();
-    expect(calls.map((call) => call.method), ['getBounds', 'setMinimumSize', 'setBounds', 'getBounds', 'setBounds']);
-    expect(calls[1].arguments, containsPair('height', 700.0));
-    expect(calls[2].arguments, containsPair('width', 746.0));
-    expect(calls[2].arguments, containsPair('height', 700.0));
-    expect(calls.last.arguments, containsPair('x', 347.0));
-    expect(calls.last.arguments, containsPair('y', 100.0));
+  test('unlock expands the compact player then centers its new size', () async {
+    await settings.setupLibraryWindow();
+    expect(window.calls, [('setMinimumSize', const Size(746, 700)), ('setSize', const Size(746, 700)), ('center', const Size(746, 700))]);
   });
 
   test('unlock preserves a player window that the user has enlarged', () async {
-    currentSize = const Size(1000, 800);
-    await AppSettingService().setupLibraryWindow();
-    expect(currentSize, const Size(1000, 800));
-    expect(calls.last.arguments, containsPair('x', 220.0));
-    expect(calls.last.arguments, containsPair('y', 50.0));
+    window.size = const Size(1000, 800);
+    await settings.setupLibraryWindow();
+    expect(window.size, const Size(1000, 800));
+    expect(window.calls.last, ('center', const Size(1000, 800)));
   });
 }

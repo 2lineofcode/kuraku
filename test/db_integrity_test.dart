@@ -93,6 +93,23 @@ void main() {
     expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
   });
 
+  test('auto-hidden videos stay out of Deleted Items and survive all manual cleanup actions', () async {
+    final db = await _database(version: 20);
+    Get.put<DBService>(_Service()..dbMain = db);
+    await db.execute("INSERT INTO videos(id,root_path,video_path,is_deleted) VALUES ('a','/','/a.mp4',1), ('b','/','/b.mp4',0)");
+    await _upgrade(db);
+    expect((await DBVideos.getDeleted()).single.id, 'a');
+    await expectLater(db.execute("UPDATE videos SET auto_hidden=1 WHERE id='b'"), throwsA(isA<SqliteTestException>()));
+    await db.execute("UPDATE videos SET auto_hidden=1, is_deleted=1 WHERE id='b'");
+    expect(await DBVideos.getAll(), isEmpty);
+    expect((await DBVideos.getDeleted()).single.id, 'a');
+    expect(await DBVideos.restore(Videos(id: 'b')), 0);
+    expect(await DBVideos.deletePermanently(Videos(id: 'b')), 0);
+    expect(await DBVideos.deleteAllDeleted(), 1);
+    expect(await DBVideos.getDeleted(), isEmpty);
+    expect((await db.query('videos')).single['id'], 'b');
+  });
+
   test('restore preserves identity and related data without recreating missing files', () async {
     final db = await _database();
     Get.put<DBService>(_Service()..dbMain = db);
@@ -361,6 +378,20 @@ void main() {
     await DBVideos.delete(video);
     expect(await DBVideos.getByVideoPath('/videos/A.mkv'), isNull);
     expect(await DBVideos.getByVideoPath('/VIDEOS/a.MKV'), isNull);
+  });
+
+  test('background metadata fills placeholders once and preserves custom fields', () async {
+    final db = await _database();
+    Get.put<DBService>(_Service()..dbMain = db);
+    await DBVideos.addBulk([Videos(rootPath: '/videos', videoPath: '/videos/test.mp4', title: 'test',
+      poster: 'Custom', releaseDate: '2026-01-01', releaseDateFormated: 'Jan 01, 2026', category: [])]);
+    final metadata = Videos(title: 'Matched', poster: 'External', releaseDate: '2026-02-01', duration: 120,
+      category: [VideoCategory(category: 'Drama')]);
+    expect(await DBVideos.updateMetadata((await DBVideos.getAll()).single, metadata, fillOnly: true), 1);
+    final saved = (await DBVideos.getAll()).single;
+    expect([saved.title, saved.poster, saved.duration, saved.category!.single.category], ['Matched', 'Custom', 120, 'Drama']);
+    expect([saved.releaseDate, saved.releaseDateFormated], ['2026-01-01', 'Jan 01, 2026']);
+    expect(await DBVideos.updateMetadata(saved, Videos(title: 'Different', duration: 125), fillOnly: true), 0);
   });
 
   test('late metadata refresh cannot overwrite a newer manual edit even with the same timestamp', () async {

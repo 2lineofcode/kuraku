@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:ex_kit/ex.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show Icons;
 import 'package:get/get.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
@@ -202,8 +203,8 @@ class HomeController extends GetxController with StateMixin {
       final snapshot = cart.toList();
       final refreshedCart = await Future.wait(snapshot.map((video) async {
         if ((video.id ?? '').isNotEmpty) {
-          final saved = await DBVideos.getAll(where: 'id = ?', whereArgs: [video.id], limit: 1);
-          if (saved.isNotEmpty) return saved.single;
+          final saved = await DBVideos.getTrackedByID(video.id!);
+          if (saved != null) return saved;
         }
         if ((video.videoPath ?? '').isEmpty) return video;
         return DBVideos.getByVideoPath(video.videoPath!);
@@ -278,14 +279,16 @@ class HomeController extends GetxController with StateMixin {
     } catch (e) {
       AppLog.logE('Refresh all content failed: $e');
       AppConfirmDialog.show(
-        title: Text('Ups'.tr),
+        icon: Icons.error_outline,
+        subtitle: 'Could not refresh the library.'.tr,
+        title: 'Ups'.tr,
         content: Text('${e.toString()}'),
         actions: [
           AppDialogAction(
             child: Text('Refresh'.tr, style: TextStyle(color: Vx.red500, fontSize: 13)),
             onPressed: () async {
-              await onRefreshAllContent();
               Get.back();
+              await onRefreshAllContent();
             },
           ),
         ],
@@ -641,9 +644,9 @@ class HomeController extends GetxController with StateMixin {
     }
 
     AppConfirmDialog.show(
-      isDismissible: false,
-      title: Text('Open Videos'.tr),
-      content: Text('Choose how to play your videos.'.tr),
+      icon: Icons.play_circle_outline,
+      subtitle: 'Choose how to play your videos.'.tr,
+      title: 'Open Videos'.tr,
       actions: [
         AppDialogAction(
           child: Column(

@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:ex_kit/ex.dart';
 import 'package:flutter/cupertino.dart';
@@ -115,19 +114,8 @@ mixin HomePanelPlaylist {
                         icon: HugeIcon(icon: HugeIcons.strokeRoundedPlay, size: AppStyle.iconSize),
                         width: double.infinity,
                         onPressed: _listVideos.isEmpty ? null : () async {
-                          final playableVideos = _listVideos.where((video) {
-                            final path = (video.videoPath ?? '').trim();
-                            if (path.isEmpty) return false;
-                            return File(path).existsSync();
-                          }).toList();
-
-                          if (playableVideos.isEmpty) {
-                            await HelperToast.warn('No playable video found. Check your external drive connection.'.tr);
-                            return;
-                          }
-
                           await Overlayment.dismissLast();
-                          await HelperOpener.openVideoFile(playableVideos.first, playlist: playableVideos);
+                          await HelperOpener.openVideoPlaylist(_listVideos.toList());
                         },
                       )
                     ])
@@ -144,6 +132,7 @@ mixin HomePanelPlaylist {
     final tecName = TextEditingController();
     final fnName = FocusNode();
     final tecCover = TextEditingController();
+    final saving = false.obs;
 
     if (playlist != null) {
       tecName.text = playlist.name ?? '';
@@ -153,8 +142,10 @@ mixin HomePanelPlaylist {
     final isFavorite = playlist != null && playlist.id == null && playlist.name == 'Favorite';
     fnName.requestFocus();
 
-    AppConfirmDialog.show(
-      title: Text(playlist == null ? 'New Playlist'.tr : 'Edit Playlist'.tr, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold), textAlign: TextAlign.left).pOnly(bottom: 16),
+    await showDialog<void>(context: Get.context!, builder: (context) => Obx(() => PopScope(canPop: !saving.value, child: AppConfirmDialog(
+      icon: Icons.playlist_add,
+      subtitle: 'Choose a name for this playlist.'.tr,
+      title: playlist == null ? 'New Playlist'.tr : 'Edit Playlist'.tr,
       content: VStack([
         AppTextField(
           controller: tecName,
@@ -163,9 +154,11 @@ mixin HomePanelPlaylist {
           prefix: HugeIcon(icon: HugeIcons.strokeRoundedTag01, size: AppStyle.iconSize).pOnly(left: 8),
           style: TextStyle(color: AppColor.text),
           readOnly: isFavorite,
+          enabled: !saving.value,
         ).disabled(isFavorite).pOnly(bottom: 8),
         AppTextField(
           controller: tecCover,
+          enabled: !saving.value,
           placeholder: 'Paste image URL here...'.tr,
           prefix: HugeIcon(icon: HugeIcons.strokeRoundedImage01, size: AppStyle.iconSize).pOnly(left: 8),
           style: TextStyle(color: AppColor.text),
@@ -175,23 +168,23 @@ mixin HomePanelPlaylist {
         if (playlist != null && !isFavorite) ...[
           AppDialogAction(
             child: Text('Delete'.tr, style: TextStyle(color: Vx.red500, fontSize: 13)),
-            onPressed: () async {
+            onPressed: saving.value ? null : () async {
+              if (saving.value) return;
               Get.back();
               AppConfirmDialog.show(
-                title: Text('Are you sure?'.tr, style: TextStyle(fontSize: 14)),
-                content: Text('Delete this playlist? this action can\'t be undo'.tr, style: TextStyle(fontSize: 12)).pOnly(top: 8),
+                icon: Icons.playlist_remove,
+                subtitle: 'The playlist and its entries will be removed. Video files stay on disk.'.tr,
+                title: 'Delete playlist?'.tr,
                 actions: [
+                  AppDialogAction(child: Text('Cancel'.tr), onPressed: () => Get.back()),
                   AppDialogAction(
-                    child: Text('Yes'.tr, style: TextStyle(color: Vx.red500, fontSize: 13)),
+                    isDestructiveAction: true,
+                    child: Text('Delete playlist'.tr),
                     onPressed: () async {
                       Get.back();
                       await DBPlaylist.deletePlaylist(playlist);
                       await _controller.getAllPlaylist();
                     },
-                  ),
-                  AppDialogAction(
-                    child: Text('No'.tr, style: TextStyle(fontSize: 13)),
-                    onPressed: () => Get.back(),
                   ),
                 ],
               );
@@ -200,7 +193,8 @@ mixin HomePanelPlaylist {
         ],
         AppDialogAction(
           child: Text('Submit'.tr, style: TextStyle(fontSize: 13)),
-          onPressed: () async {
+          onPressed: saving.value ? null : () async {
+            if (saving.value) return;
             if (isFavorite) {
               AppPref.setFavoriteCoverURL(tecCover.text);
               Get.back();
@@ -212,6 +206,7 @@ mixin HomePanelPlaylist {
               await HelperToast.warn(name.isEmpty ? 'Playlist name cannot be empty.'.tr : 'Favorite is reserved for the built-in playlist.'.tr);
               return;
             }
+            saving.value = true;
             try {
               final edited = Playlist(id: playlist?.id, name: name, cover: tecCover.text);
               final saved = playlist == null ? await DBPlaylist.addPlaylist(edited) : await DBPlaylist.updatePlaylist(edited);
@@ -219,16 +214,18 @@ mixin HomePanelPlaylist {
                 await HelperToast.warn('Could not save playlist. The name may already be in use or the playlist no longer exists.'.tr);
                 return;
               }
-              Get.back();
+              if (context.mounted) Navigator.pop(context);
               await _controller.getAllPlaylist();
             } catch (e) {
               AppLog.logE('Failed to save playlist: $e');
               await HelperToast.error('Failed to save playlist. Please try again.'.tr);
+            } finally {
+              if (context.mounted) saving.value = false;
             }
           },
         ),
       ],
-    );
+    ))));
   }
 
   static Future<void> showDialogAddToPlaylistItem(List<Videos> videos) async {

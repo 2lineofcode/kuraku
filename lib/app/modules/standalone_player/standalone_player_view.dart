@@ -15,9 +15,10 @@ import 'standalone_player_controller.dart';
 import 'standalone_player_controls.dart';
 
 class StandalonePlayerView extends StatelessWidget {
-  const StandalonePlayerView({super.key, required this.controller});
+  const StandalonePlayerView({super.key, required this.controller, this.onOpenLibrary});
 
   final StandalonePlayerController controller;
+  final VoidCallback? onOpenLibrary;
 
   @override
   Widget build(BuildContext context) {
@@ -25,11 +26,15 @@ class StandalonePlayerView extends StatelessWidget {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        if (controller.isPlayerVisible.value) await controller.stopPlayback();
+        if (controller.isPlayerVisible.value) {
+          await controller.stopPlayback();
+        } else {
+          onOpenLibrary?.call();
+        }
       },
       child: Scaffold(
         body: Obx(() => !controller.isPlayerVisible.value
-          ? _PlayerHome(controller: controller)
+          ? _PlayerHome(controller: controller, onOpenLibrary: onOpenLibrary)
           : controller.obx(
             (state) => ValueListenableBuilder<int?>(
               valueListenable: controller.videoController.id,
@@ -102,9 +107,10 @@ class StandalonePlayerDropTarget extends StatelessWidget {
 }
 
 class _PlayerHome extends StatefulWidget {
-  const _PlayerHome({required this.controller});
+  const _PlayerHome({required this.controller, this.onOpenLibrary});
 
   final StandalonePlayerController controller;
+  final VoidCallback? onOpenLibrary;
 
   @override
   State<_PlayerHome> createState() => _PlayerHomeState();
@@ -145,6 +151,12 @@ class _PlayerHomeState extends State<_PlayerHome> {
             AppButton(variant: AppButtonVariant.tonal, onPressed: controller.pickVideos,
               child: Text('Open files'.tr)),
           ]),
+          if (widget.onOpenLibrary != null)
+            Align(alignment: Alignment.centerRight, child: AppButton(
+              variant: AppButtonVariant.text,
+              onPressed: widget.onOpenLibrary,
+              child: Text('Open library'.tr),
+            )),
           const SizedBox(height: 28),
           Obx(() => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (controller.recentError.value)

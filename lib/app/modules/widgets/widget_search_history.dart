@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hugeicons/hugeicons.dart';
@@ -76,13 +75,15 @@ class SearchHistoryDropdown extends StatelessWidget {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               onPressed: () async {
-                final confirmed = await showCupertinoDialog<bool>(
+                final confirmed = await showDialog<bool>(
                   context: context,
                   builder: (context) => AppConfirmDialog(
-                    title: Text('Are you sure you want to clear all history?'.tr, style: TextStyle(fontSize: 13)),
+                    icon: Icons.history,
+                    subtitle: 'Saved searches will be removed.'.tr,
+                    title: 'Clear search history?'.tr,
                     actions: [
-                      AppDialogAction(onPressed: () => Navigator.pop(context, false), child: Text('No'.tr)),
-                      AppDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text('Yes'.tr)),
+                      AppDialogAction(onPressed: () => Navigator.pop(context, false), child: Text('Cancel'.tr)),
+                      AppDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text('Clear history'.tr)),
                     ],
                   ),
                 );

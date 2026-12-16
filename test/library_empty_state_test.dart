@@ -9,10 +9,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:kuraku/app/core/app_color.dart';
 import 'package:kuraku/app/core/app_translations.dart';
+import 'package:kuraku/app/data/database/library_availability.dart';
+import 'package:kuraku/app/data/database/library_health_check.dart';
 import 'package:kuraku/app/modules/widgets/widget_library_empty_state.dart';
 
 void main() {
   tearDown(() { Get.reset(); Get.clearTranslations(); });
+
+  testWidgets('offline folders explain automatic recovery without asking for a new setup', (tester) async {
+    addTearDown(LibraryAvailability.reset);
+    LibraryAvailability.roots['/Volumes/Movies'] = LibraryHealthStatus.offlineDrive;
+    await tester.pumpWidget(GetMaterialApp(home: Scaffold(body: LibraryEmptyState(onAdd: () {}))));
+    expect(find.text('Library folders offline'), findsOneWidget);
+    expect(find.text('Drop a folder here'), findsNothing);
+    LibraryAvailability.reset();
+    await tester.pumpAndSettle();
+    expect(find.text('Drop a folder here'), findsOneWidget);
+  });
 
   testWidgets('folder drop empty state fits small windows and keeps Add folder accessible', (tester) async {
     const output = String.fromEnvironment('EMPTY_STATE_QA_PATH');

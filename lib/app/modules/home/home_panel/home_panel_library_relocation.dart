@@ -13,7 +13,9 @@ import '../../widgets/widget_style.dart';
 import '../../widgets/widget_surfaces.dart';
 
 class LibraryRelocationDialog extends StatefulWidget {
-  const LibraryRelocationDialog({super.key, required this.library, required this.onApply});
+  const LibraryRelocationDialog({super.key, required this.library, required this.onApply, this.suggestedPath});
+
+  final String? suggestedPath;
 
   final Library library;
   final Future<void> Function(LibraryRelocation) onApply;
@@ -29,16 +31,22 @@ class _LibraryRelocationDialogState extends State<LibraryRelocationDialog> {
   bool _loading = false, _applying = false;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.suggestedPath != null) _pickFolder(widget.suggestedPath);
+  }
+
+  @override
   void dispose() {
     _path.dispose();
     super.dispose();
   }
 
-  Future<void> _pickFolder() async {
+  Future<void> _pickFolder([String? suggestion]) async {
     if (_loading || _applying) return;
     setState(() => _loading = true);
     try {
-      final path = await FilePicker.getDirectoryPath();
+      final path = suggestion ?? await FilePicker.getDirectoryPath();
       if (path == null || !mounted) return;
       setState(() { _path.text = path; _preview = null; _error = null; });
       final preview = await LibraryRelocation.preview(widget.library, path);
@@ -77,8 +85,10 @@ class _LibraryRelocationDialogState extends State<LibraryRelocationDialog> {
   Widget build(BuildContext context) {
     AppColor.dependOn(context);
     final preview = _preview;
-    return PopScope(canPop: !_applying, child: AppDialog(
-      title: Text('Relocate Library'.tr),
+    return PopScope(canPop: !_loading && !_applying, child: AppDialog(
+      icon: Icons.drive_file_move_outline,
+      subtitle: 'Choose a new folder for this library.'.tr,
+      title: 'Relocate Library'.tr,
       content: DefaultTextStyle.merge(style: TextStyle(fontSize: AppStyle.fontSize, color: AppColor.text),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Text(widget.library.alias ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -123,6 +133,8 @@ class _LibraryRelocationDialogState extends State<LibraryRelocationDialog> {
             Text('Path matches have no original fingerprint. Check these paths before applying.'.tr,
               style: TextStyle(fontSize: 11, color: AppColor.muted)),
           ],
+          if (preview.partial && preview.canApply)
+            Text('Only verified matches will move to a new library. Other records stay in the original library.'.tr),
           if (!preview.canApply) ...[const SizedBox(height: 8), Text('Resolve conflicts and match at least one file before applying.'.tr)],
           if (preview.entries.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -144,9 +156,9 @@ class _LibraryRelocationDialogState extends State<LibraryRelocationDialog> {
         ],
       ])),
       actions: [
-        AppButton(label: 'Cancel'.tr, variant: AppButtonVariant.text,
-          onPressed: _applying ? null : () => Navigator.of(context).pop()),
-        AppButton(label: _applying ? 'Applying…'.tr : 'Apply'.tr,
+        AppButton(label: 'Cancel'.tr, variant: AppButtonVariant.outlined,
+          onPressed: _loading || _applying ? null : () => Navigator.of(context).pop()),
+        AppButton(label: _applying ? 'Applying…'.tr : 'Apply'.tr, variant: AppButtonVariant.outlined,
           onPressed: _loading || _applying || preview?.canApply != true ? null : _apply),
       ],
     ));

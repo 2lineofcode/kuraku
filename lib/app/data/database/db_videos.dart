@@ -18,6 +18,7 @@ import '_init_db.dart';
 mixin DBVideos {
   static Database get _db => Get.find<DBService>().dbMain;
   static const _tableName = 'videos';
+  static const _manualDeletion = 'is_deleted = 1 AND auto_hidden = 0';
   static final revision = 0.obs;
   static int viewCountRevision = 0;
   static const _metadataColumns = {
@@ -106,7 +107,7 @@ mixin DBVideos {
   static bool _hasMetadataValue(Object? value) => value != null
       && (value is! String || value.trim().isNotEmpty && value.trim().toLowerCase() != 'null');
 
-  static Future<int> updateMetadata(Videos video, Videos metadata, {bool notify = true}) async {
+  static Future<int> updateMetadata(Videos video, Videos metadata, {bool notify = true, bool fillOnly = false}) async {
     metadata.actress = metadata.actress?.where((actress) => _hasMetadataValue(actress.nameRomaji)
         || _hasMetadataValue(actress.nameKana) || _hasMetadataValue(actress.nameKanji)
         || _hasMetadataValue(actress.imageUrl)).toList();
@@ -127,9 +128,19 @@ mixin DBVideos {
       final date = DateFormat(kYMd).parseStrict(values['release_date']);
       values['release_date_formated'] = DateFormat(kMdY).format(date);
     }
+    final snapshot = video.toJson();
+    if (fillOnly) {
+      values.removeWhere((column, value) {
+        final existing = snapshot[column];
+        if (existing == value) return true;
+        if (column == 'title' && existing == (video.videoPath ?? '').getFileName().noExt()) return false;
+        if (column == 'duration' || column == 'duration_formated') return (video.duration ?? 0) > 0;
+        if (column == 'release_date_formated') return _hasMetadataValue(video.releaseDate);
+        return _hasMetadataValue(existing) && existing != '[]';
+      });
+    }
     if (values.isEmpty) return 0;
     values['updated_at'] = DateTime.now().toStringEx();
-    final snapshot = video.toJson();
     final changed = await _db.transaction((txn) async {
       final rows = await txn.query(_tableName,
         where: 'id = ? AND video_path = ? AND is_deleted = 0', whereArgs: [video.id, video.videoPath]);
@@ -202,23 +213,27 @@ mixin DBVideos {
     if (changed > 0) revision.value++;
   }
 
+  static Future<List<Videos>> getDeleted({int? limit}) => getAll(
+    includeDeleted: true, where: _manualDeletion, orderBy: 'updated_at DESC, id ASC', limit: limit,
+  );
+
   static Future<int> restore(Videos video) async {
     final changed = await _db.update(_tableName,
       {'is_deleted': 0, 'updated_at': DateTime.now().toStringEx()},
-      where: 'id = ? AND is_deleted = 1', whereArgs: [video.id]);
+      where: 'id = ? AND $_manualDeletion', whereArgs: [video.id]);
     if (changed > 0) revision.value++;
     return changed;
   }
 
   static Future<int> deletePermanently(Videos video) async {
     final changed = await _db.delete(_tableName,
-      where: 'id = ? AND is_deleted = 1', whereArgs: [video.id]);
+      where: 'id = ? AND $_manualDeletion', whereArgs: [video.id]);
     if (changed > 0) revision.value++;
     return changed;
   }
 
   static Future<int> deleteAllDeleted() async {
-    final changed = await _db.delete(_tableName, where: 'is_deleted = 1');
+    final changed = await _db.delete(_tableName, where: _manualDeletion);
     if (changed > 0) revision.value++;
     return changed;
   }
@@ -269,7 +284,10 @@ mixin DBVideos {
           final target = await txn.query(_tableName, where: 'video_path = ?', whereArgs: [newPath]);
           if (target.isNotEmpty) {
             final destination = target.single;
-            if (destination['id'] != move['destinationId']) throw StateError('The destination changed during the library scan');
+            if (destination['id'] != move['destinationId'] ||
+                [source.single, destination].any((row) => row['is_deleted'] == 1 && row['auto_hidden'] != 1)) {
+              throw StateError('The destination changed during the library scan');
+            }
             final sourceId = source.single['id'];
             final targetId = destination['id'];
             await txn.rawInsert('''
@@ -279,9 +297,8 @@ mixin DBVideos {
             ''', [sourceId, targetId]);
             await txn.update('watch_session', {'video_id': sourceId}, where: 'video_id = ?', whereArgs: [targetId]);
             await txn.rawUpdate('''
-              UPDATE videos SET view_count = view_count + ?, is_favorite = MAX(is_favorite, ?),
-                is_deleted = MAX(is_deleted, ?) WHERE id = ?
-            ''', [destination['view_count'], destination['is_favorite'], destination['is_deleted'], sourceId]);
+              UPDATE videos SET view_count = view_count + ?, is_favorite = MAX(is_favorite, ?) WHERE id = ?
+            ''', [destination['view_count'], destination['is_favorite'], sourceId]);
             await txn.delete(_tableName, where: 'id = ?', whereArgs: [targetId]);
           } else if (move['destinationId'] != null) {
             throw StateError('The destination changed during the library scan');
@@ -406,10 +423,16 @@ mixin DBVideos {
     return Videos.fromJson(maps.first);
   }
 
-  static Future<Videos?> getByVideoPath(String videoPath) async {
-    var maps = await _db.query(_tableName, where: 'video_path = ? AND is_deleted = 0', whereArgs: [videoPath]);
+  static Future<Videos?> getTrackedByID(String id) async {
+    final rows = await _db.query(_tableName, where: 'id = ? AND (is_deleted = 0 OR auto_hidden = 1)', whereArgs: [id]);
+    return rows.isEmpty ? null : Videos.fromJson(rows.single);
+  }
+
+  static Future<Videos?> getByVideoPath(String videoPath, {bool includeHidden = false}) async {
+    final filter = includeHidden ? '(is_deleted = 0 OR auto_hidden = 1)' : 'is_deleted = 0';
+    var maps = await _db.query(_tableName, where: 'video_path = ? AND $filter', whereArgs: [videoPath]);
     if (maps.isEmpty && Platform.isWindows) {
-      maps = await _db.query(_tableName, where: 'video_path = ? COLLATE NOCASE AND is_deleted = 0', whereArgs: [videoPath], limit: 1);
+      maps = await _db.query(_tableName, where: 'video_path = ? COLLATE NOCASE AND $filter', whereArgs: [videoPath], limit: 1);
     }
     return maps.isNotEmpty ? Videos.fromJson(maps.first) : null;
   }

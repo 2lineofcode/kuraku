@@ -4,6 +4,7 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow, NSDraggingSource {
   private var fileDragResult: FlutterResult?
   private var fileDragEvent: NSEvent?
+  private var titleBarZoom: (normal: NSRect, expanded: NSRect)?
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .leftMouseDown || event.type == .leftMouseDragged {
@@ -19,8 +20,24 @@ class MainFlutterWindow: NSWindow, NSDraggingSource {
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
+    // Keep AppKit's drag area and window buttons with full-size content.
+    titleVisibility = .hidden
+    titlebarAppearsTransparent = true
+    styleMask.insert(.fullSizeContentView)
+    isOpaque = false
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    let windowRegistrar = flutterViewController.registrar(forPlugin: "WindowActions")
+    let windowChannel = FlutterMethodChannel(name: "kuraku/window", binaryMessenger: windowRegistrar.messenger)
+    windowChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "titleBarDoubleClick" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self?.handleTitleBarDoubleClick()
+      result(nil)
+    }
 
     let fileDragRegistrar = flutterViewController.registrar(forPlugin: "FileDrag")
     let fileDragChannel = FlutterMethodChannel(name: "kuraku/file_drag", binaryMessenger: fileDragRegistrar.messenger)
@@ -78,6 +95,35 @@ class MainFlutterWindow: NSWindow, NSDraggingSource {
     }
 
     super.awakeFromNib()
+  }
+
+  private func handleTitleBarDoubleClick() {
+    guard !styleMask.contains(.fullScreen), !isMiniaturized else { return }
+    let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
+    if action == "None" { return }
+    if action == "Minimize" {
+      performMiniaturize(nil)
+      return
+    }
+    guard styleMask.contains(.resizable), let visibleFrame = screen?.visibleFrame else { return }
+
+    if let previous = titleBarZoom, frame == previous.expanded {
+      titleBarZoom = nil
+      setFrame(previous.normal, display: true)
+      return
+    }
+
+    let previousFrame = frame
+    titleBarZoom = nil
+    if frame == visibleFrame, isZoomed {
+      zoom(nil)
+      return
+    }
+    // Resize once so Flutter only has to lay out the final window size.
+    setFrame(visibleFrame, display: true)
+    if frame != previousFrame {
+      titleBarZoom = (normal: previousFrame, expanded: frame)
+    }
   }
 
   func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

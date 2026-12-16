@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../../core/app_color.dart';
 import '../../widgets/widget_controls.dart';
 import '../../widgets/widget_style.dart';
+import '../../widgets/widget_surfaces.dart';
 import 'page_download_controller.dart';
 
 class PageDownloadDialog extends StatefulWidget {
@@ -58,26 +59,22 @@ class _PageDownloadDialogState extends State<PageDownloadDialog> {
   @override
   Widget build(BuildContext context) {
     AppColor.dependOn(context);
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(16),
-      child: CupertinoPopupSurface(child: ConstrainedBox(
+    return AppDialog(
+      child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: 460, maxHeight: MediaQuery.sizeOf(context).height * .8),
         child: Padding(padding: const EdgeInsets.all(12), child: Obx(() {
           controller.jobRevision.value;
           final job = controller.job;
           final running = job.running;
           final extract = controller.mode.value == 'extract';
-          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(child: Text('Download'.tr, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold))),
-              Tooltip(message: 'Close download dialog'.tr, child: CupertinoButton(
-                padding: EdgeInsets.zero, minimumSize: const Size.square(AppStyle.iconTarget),
-                onPressed: () => Navigator.of(context).pop(),
-                child: HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: AppStyle.iconSize, color: AppColor.muted),
-              )),
-            ]),
+          return PopScope(canPop: !running, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            AppDialogHeader(
+              icon: Icons.download_outlined,
+              title: 'Download'.tr,
+              subtitle: 'Choose the source and where to save the file.'.tr,
+              trailing: AppIconButton(tooltip: 'Close download dialog'.tr, icon: const Icon(Icons.close),
+                onPressed: () => Navigator.of(context).pop()),
+            ),
             Flexible(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const SizedBox(height: 8),
               IgnorePointer(ignoring: running, child: Opacity(opacity: running ? .5 : 1, child: CupertinoSlidingSegmentedControl<String>(
@@ -171,73 +168,77 @@ class _PageDownloadDialogState extends State<PageDownloadDialog> {
                   child: SelectableText(job.logs.join('\n'), style: const TextStyle(fontSize: 10, fontFamily: 'monospace')))),
               ],
             ]))),
-            Divider(height: 20, thickness: .5, color: CupertinoColors.separator.resolveFrom(context)),
-            Row(children: [
-              CupertinoButton(padding: EdgeInsets.zero, minimumSize: const Size(0, 32), onPressed: () {
+            Divider(height: 20, thickness: .5, color: AppColor.border),
+            Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, runSpacing: 8, children: [
+              AppButton(variant: AppButtonVariant.outlined, onPressed: () {
                 Navigator.of(context).pop();
                 controller.openDownloadLog();
-              }, child: Text('History'.tr, style: TextStyle(fontSize: 11))),
-              const Spacer(),
-              if (running) CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 12), minimumSize: const Size(0, 32),
-                onPressed: job.cancelled ? null : controller.killProcessDownload,
-                child: Text('Cancel download'.tr, style: const TextStyle(fontSize: 12)),
-              ) else CupertinoButton.filled(
-                padding: const EdgeInsets.symmetric(horizontal: 18), minimumSize: const Size(0, 32),
-                borderRadius: BorderRadius.circular(AppStyle.radius),
-                onPressed: controller.startDownload,
-                child: Text(extract ? 'Capture'.tr : 'Download'.tr, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              }, label: 'History'.tr),
+              AppDialogAction(
+                isDefaultAction: !running,
+                isDestructiveAction: running,
+                onPressed: running ? (job.cancelled ? null : controller.killProcessDownload) : controller.startDownload,
+                child: Text((running ? 'Cancel download' : extract ? 'Capture' : 'Download').tr),
               ),
             ]),
-          ]);
+          ]));
         })),
-      )),
+      ),
     );
   }
 }
 
-class PageDownloadHistoryDialog extends StatelessWidget {
+class PageDownloadHistoryDialog extends StatefulWidget {
   const PageDownloadHistoryDialog({super.key, required this.controller});
   final PageDownloadController controller;
 
-  Widget _action(String tooltip, List<List<dynamic>> icon, VoidCallback? onPressed, {bool destructive = false}) => Tooltip(
-    message: tooltip,
-    child: CupertinoButton(
-      padding: EdgeInsets.zero, minimumSize: const Size.square(AppStyle.iconTarget),
-      onPressed: onPressed,
-      child: HugeIcon(icon: icon, size: AppStyle.iconSize,
-        color: onPressed == null ? CupertinoColors.inactiveGray : destructive ? CupertinoColors.systemRed : CupertinoColors.activeBlue),
-    ),
+  @override
+  State<PageDownloadHistoryDialog> createState() => _PageDownloadHistoryDialogState();
+}
+
+class _PageDownloadHistoryDialogState extends State<PageDownloadHistoryDialog> {
+  bool busy = false;
+  PageDownloadController get controller => widget.controller;
+
+  Future<void> updateHistory(Future<void> Function() update) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await update();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget _action(String tooltip, List<List<dynamic>> icon, VoidCallback? onPressed, {bool destructive = false}) => AppIconButton(
+    tooltip: tooltip,
+    onPressed: onPressed,
+    color: destructive ? CupertinoColors.systemRed : null,
+    icon: HugeIcon(icon: icon, size: AppStyle.iconSize),
   );
 
   @override
   Widget build(BuildContext context) {
     AppColor.dependOn(context);
-    return Dialog(
-      backgroundColor: Colors.transparent, surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(16),
-      child: CupertinoPopupSurface(child: SizedBox(
+    return PopScope(canPop: !busy, child: AppDialog(
+      child: SizedBox(
         width: 520, height: MediaQuery.sizeOf(context).height * .6,
         child: Padding(padding: const EdgeInsets.all(12), child: Column(children: [
-          Row(children: [
-            Expanded(child: Text('Downloads'.tr, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold))),
-            _action('New download'.tr, HugeIcons.strokeRoundedAdd01, () {
-              Navigator.of(context).pop();
-              controller.openDialogDownload();
-            }),
-            _action('Refresh history'.tr, HugeIcons.strokeRoundedRefresh01, controller.loadDownloadHistory),
-            _action('Close history'.tr, HugeIcons.strokeRoundedCancel01, () => Navigator.of(context).pop()),
-          ]),
+          AppDialogHeader(
+            icon: Icons.history,
+            title: 'Downloads'.tr,
+            subtitle: 'Review downloads and retry with the same settings.'.tr,
+          ),
           const SizedBox(height: 12),
           Expanded(child: Obx(() => controller.history.isEmpty
               ? Center(child: Text('No download history yet.'.tr, style: TextStyle(fontSize: 12, color: AppColor.muted)))
               : ClipRRect(
                   borderRadius: BorderRadius.circular(AppStyle.radius + 2),
-                  child: ColoredBox(color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+                  child: ColoredBox(color: AppColor.body,
                     child: ListView.separated(
                       padding: EdgeInsets.zero, itemCount: controller.history.length,
                       separatorBuilder: (_, _) => Divider(height: 1, thickness: .5, indent: 12,
-                        color: CupertinoColors.separator.resolveFrom(context)),
+                        color: AppColor.border),
                       itemBuilder: (context, index) {
                         final activity = controller.history[index];
                         final data = controller.historyContent(activity);
@@ -264,22 +265,34 @@ class PageDownloadHistoryDialog extends StatelessWidget {
                               _action('Reveal output'.tr, HugeIcons.strokeRoundedFolderOpen, () => controller.revealOutput(output)),
                             Obx(() {
                               controller.jobRevision.value;
-                              return _action('Load settings to retry'.tr, HugeIcons.strokeRoundedArrowTurnBackward, controller.job.running ? null : () {
+                              return _action('Load settings to retry'.tr, HugeIcons.strokeRoundedArrowTurnBackward, busy || controller.job.running ? null : () {
                                 controller.restoreDownload(activity);
                                 Navigator.of(context).pop();
                                 controller.openDialogDownload();
                               });
                             }),
                             _action('Delete history entry'.tr, HugeIcons.strokeRoundedDelete02,
-                              () => controller.deleteDownloadHistory(activity), destructive: true),
+                              busy ? null : () => updateHistory(() => controller.deleteDownloadHistory(activity)), destructive: true),
                           ]),
                         );
                       },
                     ),
                   ),
                 ))),
+          const SizedBox(height: 12),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            _action('New download'.tr, HugeIcons.strokeRoundedAdd01, busy ? null : () {
+              Navigator.of(context).pop();
+              controller.openDialogDownload();
+            }),
+            _action('Refresh history'.tr, HugeIcons.strokeRoundedRefresh01, busy ? null : () => updateHistory(controller.loadDownloadHistory)),
+            Tooltip(message: 'Close history'.tr, child: AppButton(
+              variant: AppButtonVariant.outlined, label: 'Done'.tr,
+              onPressed: busy ? null : () => Navigator.of(context).pop(),
+            )),
+          ]),
         ])),
-      )),
-    );
+      ),
+    ));
   }
 }

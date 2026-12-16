@@ -7,8 +7,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 import 'package:overlayment/overlayment.dart';
 import 'package:toastification/toastification.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
+import '../modules/player/player_controller.dart';
 import '../modules/standalone_player/standalone_player_controller.dart';
 import '../modules/standalone_player/standalone_player_translations.dart';
 import '../modules/standalone_player/standalone_player_view.dart';
@@ -20,20 +21,35 @@ import 'app_scroll_behavior.dart';
 import 'app_setting.dart';
 import 'app_shortcut.dart';
 import 'app_translations.dart';
+import 'mac_video_files.dart';
 
 class AppPinGate extends StatefulWidget {
-  const AppPinGate({super.key, required this.child});
+  const AppPinGate({super.key, required this.child, this.videoFiles});
 
   final Widget child;
+  final MacVideoFiles? videoFiles;
+
+  static void libraryReady(BuildContext context, NavigatorState? navigator) {
+    final gate = context.findAncestorStateOfType<_AppPinGateState>();
+    if (gate == null) return;
+    gate._libraryNavigator = navigator;
+    gate._scheduleVideoOpen();
+  }
 
   @override
   State<AppPinGate> createState() => _AppPinGateState();
 }
 
 class _AppPinGateState extends State<AppPinGate> with WindowListener {
+  late final WindowManager _window;
   late bool _unlocked;
+  late final bool _needsPin;
   bool _dialogOpen = false;
   bool _closing = false;
+  bool _videoOpenScheduled = false;
+  bool _openingFiles = false;
+  bool _returningToLibrary = false;
+  NavigatorState? _libraryNavigator;
   StandalonePlayerController? _player;
   AppLifecycleListener? _lifecycle;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -41,11 +57,13 @@ class _AppPinGateState extends State<AppPinGate> with WindowListener {
   @override
   void initState() {
     super.initState();
-    _unlocked = !AppPref.getAppPinEnabled();
+    _window = Get.find<AppSettingService>().desktopWindow;
+    _needsPin = AppPref.getAppPinEnabled();
+    _unlocked = !_needsPin && widget.videoFiles?.hasPending != true;
     if (!_unlocked) {
       _player = Get.put<StandalonePlayerController>(StandalonePlayerController(), permanent: true);
-      windowManager.addListener(this);
-      unawaited(windowManager.setPreventClose(true));
+      _window.addListener(this);
+      unawaited(_window.setPreventClose(true));
       _lifecycle = AppLifecycleListener(onExitRequested: () async {
         if (!_unlocked) {
           _closing = true;
@@ -57,36 +75,92 @@ class _AppPinGateState extends State<AppPinGate> with WindowListener {
     Get.addTranslations(AppTranslations().keys);
     Get.locale = Locale(AppPref.getAppLanguage());
     Get.fallbackLocale = AppTranslations.fallbackLocale;
+    widget.videoFiles?.addListener(_scheduleVideoOpen);
+    _scheduleVideoOpen();
+  }
+
+  void _scheduleVideoOpen() {
+    if (!mounted || _closing || _dialogOpen || _openingFiles || _returningToLibrary ||
+        _videoOpenScheduled || widget.videoFiles?.hasPending != true) return;
+    if (_unlocked && _libraryNavigator?.mounted != true) return;
+    _videoOpenScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _videoOpenScheduled = false;
+      if (!mounted || _closing || _dialogOpen || _returningToLibrary) return;
+      _openingFiles = true;
+      try {
+        final player = _player ?? _showLibraryPlayer();
+        if (player != null) await player.openFiles(widget.videoFiles!.takePending());
+      } finally {
+        _openingFiles = false;
+        _scheduleVideoOpen();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  StandalonePlayerController? _showLibraryPlayer() {
+    final navigator = _libraryNavigator;
+    if (navigator == null || !navigator.mounted) return null;
+    if (Get.isRegistered<PlayerController>()) {
+      final libraryPlayer = Get.find<PlayerController>();
+      if (libraryPlayer.isPlaying.value) unawaited(libraryPlayer.togglePlayPause());
+    }
+    late final MaterialPageRoute<void> route;
+    void returnToLibrary() {
+      if (!route.isCurrent) return;
+      _returningToLibrary = true;
+      navigator.pop();
+    }
+    final player = Get.put(StandalonePlayerController(onStopped: returnToLibrary), permanent: true);
+    _player = player;
+    route = MaterialPageRoute<void>(
+      builder: (_) => CallbackShortcuts(
+        bindings: {const AppShortcut(LogicalKeyboardKey.keyO): player.pickVideos},
+        child: Focus(autofocus: true, child: StandalonePlayerDropTarget(
+          controller: player,
+          child: StandalonePlayerView(controller: player, onOpenLibrary: returnToLibrary),
+        )),
+      ),
+    );
+    unawaited(navigator.push(route).then((_) async {
+      _returningToLibrary = true;
+      await route.completed;
+      await _releasePlayer();
+      _returningToLibrary = false;
+      _scheduleVideoOpen();
+    }));
+    return player;
   }
 
   Future<void> _showPin(BuildContext context) async {
     if (_dialogOpen || _unlocked || _closing) return;
     _dialogOpen = true;
     try {
-      final unlocked = await showAdaptiveDialog<bool>(
+      final unlocked = !_needsPin || await showDialog<bool>(
         context: context,
-        barrierDismissible: false,
         builder: (context) => AppPinForm(
           unlock: true,
           onSuccess: () => Navigator.of(context).pop(true),
         ),
-      );
-      if (unlocked == true && mounted && !_closing) {
+      ) == true;
+      if (unlocked && mounted && !_closing) {
         await Overlayment.dismissAll();
         if (!mounted || _closing) return;
         await _player?.exitFullscreen();
         if (!mounted || _closing || _player?.isFullScreen.value == true) return;
         await _releasePlayer();
-        await windowManager.setPreventClose(false);
+        await _window.setPreventClose(false);
         if (mounted && !_closing) {
           _lifecycle?.dispose();
           _lifecycle = null;
-          windowManager.removeListener(this);
+          _window.removeListener(this);
           setState(() => _unlocked = true);
         }
       }
     } finally {
       _dialogOpen = false;
+      _scheduleVideoOpen();
     }
   }
 
@@ -102,8 +176,9 @@ class _AppPinGateState extends State<AppPinGate> with WindowListener {
 
   @override
   void dispose() {
+    widget.videoFiles?.removeListener(_scheduleVideoOpen);
     _lifecycle?.dispose();
-    windowManager.removeListener(this);
+    _window.removeListener(this);
     unawaited(_releasePlayer());
     super.dispose();
   }
@@ -113,8 +188,8 @@ class _AppPinGateState extends State<AppPinGate> with WindowListener {
     if (_unlocked || _closing) return;
     _closing = true;
     await _releasePlayer();
-    await windowManager.setPreventClose(false);
-    await windowManager.close();
+    await _window.setPreventClose(false);
+    await _window.close();
   }
 
   @override
@@ -161,7 +236,8 @@ class _AppPinGateState extends State<AppPinGate> with WindowListener {
         },
         child: Focus(autofocus: true, child: StandalonePlayerDropTarget(controller: player, child: child!)),
       ),
-      home: StandalonePlayerView(controller: player),
+      home: StandalonePlayerView(controller: player,
+        onOpenLibrary: _needsPin ? null : () => _showPin(_navigatorKey.currentContext!)),
     ));
   }
 }
@@ -232,7 +308,7 @@ class _AppPinFormState extends State<AppPinForm> {
   }
 
   Widget _field(String label, TextEditingController controller, {bool autofocus = false, bool last = false}) => Padding(
-    padding: const EdgeInsets.only(top: 12),
+    padding: EdgeInsets.only(top: widget.unlock ? 0 : 12),
     child: AppTextField(
       controller: controller,
       focusNode: controller == _current ? _currentFocus : null,
@@ -251,13 +327,9 @@ class _AppPinFormState extends State<AppPinForm> {
 
   @override
   Widget build(BuildContext context) {
-    final title = Text(widget.unlock ? 'Unlock'.tr : widget.disable ? 'Disable PIN lock'.tr
-        : _needsCurrent ? 'Change PIN'.tr : 'Set PIN'.tr);
+    final title = (widget.unlock ? 'Unlock' : widget.disable ? 'Disable PIN lock'
+        : _needsCurrent ? 'Change PIN' : 'Set PIN').tr;
     final content = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (widget.unlock) Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Text('Enter your PIN to continue.'.tr),
-      ),
       if (_needsCurrent) _field(widget.unlock ? 'PIN'.tr : 'Current PIN'.tr, _current, autofocus: true, last: !_needsNew),
       if (_needsNew) ...[
         _field('New PIN (4–8 digits)'.tr, _pin, autofocus: !_needsCurrent),
@@ -277,7 +349,9 @@ class _AppPinFormState extends State<AppPinForm> {
       child: PopScope(
         canPop: !_busy,
         child: AppConfirmDialog(
+          icon: Icons.lock_outline,
           title: title,
+          subtitle: (widget.unlock || widget.disable ? 'Enter your PIN to continue.' : 'Choose a PIN to protect access to your library.').tr,
           content: content,
           actions: [
             AppDialogAction(

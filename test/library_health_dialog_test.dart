@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,9 +10,11 @@ import 'package:get/get.dart';
 import 'package:kuraku/app/core/app_setting.dart';
 import 'package:kuraku/app/core/app_translations.dart';
 import 'package:kuraku/app/data/database/_init_db.dart';
+import 'package:kuraku/app/data/database/library_availability.dart';
 import 'package:kuraku/app/data/database/library_health_check.dart';
 import 'package:kuraku/app/data/models/videos_entity.dart';
 import 'package:kuraku/app/modules/home/home_panel/home_panel_library_health.dart';
+import 'package:kuraku/app/modules/home/home_panel/home_panel_library_recovery.dart';
 import 'package:kuraku/app/modules/widgets/widget_controls.dart';
 import 'package:kuraku/app/modules/widgets/widget_style.dart';
 import 'package:kuraku/app/modules/widgets/widget_thumbnail.dart';
@@ -34,7 +37,7 @@ class _Database implements Database {
   Future<List<Map<String, Object?>>> query(String table, {bool? distinct, List<String>? columns, String? where,
       List<Object?>? whereArgs, String? groupBy, String? having, String? orderBy, int? limit, int? offset}) async {
     expect(table, 'videos');
-    expect(where, 'video_path = ? AND is_deleted = 0');
+    expect(where, anyOf('video_path = ? AND is_deleted = 0', 'video_path = ? AND (is_deleted = 0 OR auto_hidden = 1)'));
     selectedPath = whereArgs;
     return removed ? [] : [{'id': 'local-video', 'video_path': whereArgs!.single, 'video_code': 'ABC-001', 'poster': poster, 'fan_art': fanArt}];
   }
@@ -61,6 +64,13 @@ void main() {
   tearDown(Get.reset);
 
   testWidgets('successful cleanup removes all issues for deleted paths and keeps files that returned', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    const engine = MethodChannel('dev.irondash.engine_context');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(engine, (_) => Completer<Object?>().future);
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(engine, null);
+    });
     final folder = Directory.systemTemp.createTempSync('kuraku_health_dialog_');
     addTearDown(() => folder.deleteSync(recursive: true));
     final missing = '${folder.path}/missing.mp4';
@@ -74,12 +84,12 @@ void main() {
       return db;
     }))!;
     addTearDown(() => tester.runAsync(db.close));
-    Get.put<DBService>(_Service()..dbMain = db);
+    final service = Get.put<DBService>(_Service()..dbMain = _Database());
     Widget report(List<LibraryHealthIssue> issues) => GetMaterialApp(translations: AppTranslations(), locale: const Locale('en'),
       theme: AppStyle.theme(Brightness.dark), home: Scaffold(body: LibraryHealthDialog(check: Future.value(issues))));
     await tester.pumpWidget(report([]));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(CupertinoTextField), 'no-match');
+
     await tester.pumpWidget(report([
         for (final path in [missing, returned.path])
           (status: LibraryHealthStatus.missingFile, path: path, details: <String>[]),
@@ -88,9 +98,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(AppButton, 'Missing files'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(AppButton, 'Delete all'));
+    await tester.tap(find.byType(Checkbox).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Delete all'));
+    await tester.tap(find.byTooltip('Move to Deleted Items'));
+    await tester.pumpAndSettle();
+    service.dbMain = db;
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Move to Deleted Items'));
     await tester.pump();
     for (var attempt = 0; attempt < 30 && find.text('Deleting…').evaluate().isNotEmpty; attempt++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
@@ -102,8 +115,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip(missing), findsNothing);
     expect(find.text('No matching issues.'), findsOneWidget);
-    expect(find.text('1'), findsOneWidget);
-    expect(find.text('0'), findsNWidgets(4));
+    final all = find.widgetWithText(AppButton, 'All issues');
+    expect(find.descendant(of: all, matching: find.text('1')), findsOneWidget);
+    expect(find.text('Results · 0'), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
     await tester.tap(find.widgetWithText(AppButton, 'Incomplete metadata'));
     await tester.pumpAndSettle();
     expect(find.text('No matching issues.'), findsOneWidget);
@@ -111,34 +126,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('missing files delete all confirms hidden records, allows cancel and retries failures', (tester) async {
+  testWidgets('missing files cleanup confirms only selected records, allows cancel and retries failures', (tester) async {
     final db = _CleanupDatabase();
     Get.put<DBService>(_Service()..dbMain = db);
     await tester.pumpWidget(GetMaterialApp(translations: AppTranslations(), locale: const Locale('en'),
       theme: AppStyle.theme(Brightness.dark), home: Scaffold(body: LibraryHealthDialog(check: Future.value([
         for (final name in ['a', 'b'])
           (status: LibraryHealthStatus.missingFile, path: '/missing/$name.mp4', details: <String>[]),
-        (status: LibraryHealthStatus.missingFile, path: '/missing/folder', details: ['Library folder']),
+        (status: LibraryHealthStatus.missingFolder, path: '/missing/folder', details: ['Library folder']),
         (status: LibraryHealthStatus.offlineDrive, path: '/Volumes/Offline', details: <String>[]),
       ])))));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppButton, 'Delete all'), findsNothing);
+    expect(find.byTooltip('Move to Deleted Items'), findsNothing);
     await tester.tap(find.widgetWithText(AppButton, 'Missing files'));
     await tester.enterText(find.byType(CupertinoTextField), 'a.mp4');
     await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
     Future<void> confirm() async {
-      await tester.tap(find.widgetWithText(AppButton, 'Delete all'));
+      await tester.tap(find.byTooltip('Move to Deleted Items'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('all 2 missing file records'), findsOneWidget);
-      expect(find.textContaining('hidden by search'), findsOneWidget);
+      expect(find.textContaining('1 selected records'), findsOneWidget);
+      expect(find.textContaining('hidden by search'), findsNothing);
     }
     await confirm();
-    await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Cancel'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
     await tester.pumpAndSettle();
     expect(db.attempts, 0);
     for (var attempt = 1; attempt <= 2; attempt++) {
       await confirm();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Delete all'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Move to Deleted Items'));
       await tester.pumpAndSettle();
       expect(find.text('Could not delete missing file records. Try again.'), findsOneWidget);
       expect(db.attempts, attempt);
@@ -146,7 +163,7 @@ void main() {
     }
     await tester.tap(find.widgetWithText(AppButton, 'Offline drives'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppButton, 'Delete all'), findsNothing);
+    expect(find.byTooltip('Move to Deleted Items'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -169,14 +186,34 @@ void main() {
         (status: LibraryHealthStatus.incompleteMetadata, path: '/Volumes/Offline/movie.mp4', details: ['title', 'poster']),
       ]);
       await tester.pumpAndSettle();
+      final all = find.widgetWithText(AppButton, locale == 'en' ? 'All issues' : 'Semua masalah');
+      expect(find.descendant(of: all, matching: find.text('2')), findsOneWidget);
+      expect(tester.widget<AppButton>(all).variant, AppButtonVariant.tonal);
+      expect(tester.getBottomLeft(all).dy, lessThan(tester.getTopLeft(find.byType(CupertinoTextField)).dy));
       expect(find.text(locale == 'en' ? 'Missing files' : 'File hilang'), findsOneWidget);
-      await tester.tap(find.widgetWithText(AppButton, locale == 'en' ? 'Incomplete metadata' : 'Metadata belum lengkap'));
+      final metadata = find.widgetWithText(AppButton, locale == 'en' ? 'Incomplete metadata' : 'Metadata belum lengkap');
+      expect(find.descendant(of: metadata, matching: find.text('1')), findsOneWidget);
+      await tester.tap(metadata);
       await tester.pumpAndSettle();
+      expect(tester.widget<AppButton>(metadata).variant, AppButtonVariant.tonal);
       expect(find.text('movie.mp4'), findsOneWidget);
       expect(find.byTooltip('/Volumes/Offline/movie.mp4'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('scoped health report includes its offline drive', (tester) async {
+    await tester.pumpWidget(GetMaterialApp(home: Scaffold(body: LibraryHealthDialog(
+      root: '/Volumes/Offline/Library',
+      check: Future.value([
+        (status: LibraryHealthStatus.offlineDrive, path: '/Volumes/Offline', details: <String>[]),
+        (status: LibraryHealthStatus.offlineDrive, path: '/Volumes/Other', details: <String>[]),
+      ]),
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('/Volumes/Offline'), findsOneWidget);
+    expect(find.byTooltip('/Volumes/Other'), findsNothing);
+  });
 
   testWidgets('category filters, search and copy path work with a large report', (tester) async {
     Get.locale = const Locale('en');
@@ -196,6 +233,8 @@ void main() {
       theme: AppStyle.theme(Brightness.dark),
       home: Scaffold(body: LibraryHealthDialog(check: Future.value(issues)))));
     await tester.pumpAndSettle();
+    final all = find.widgetWithText(AppButton, 'All issues');
+    expect(find.descendant(of: all, matching: find.text('143')), findsOneWidget);
     await tester.tap(find.widgetWithText(AppButton, 'Offline drives'));
     await tester.pumpAndSettle();
     expect(find.text('Offline'), findsOneWidget);
@@ -213,11 +252,76 @@ void main() {
     await tester.enterText(find.byType(CupertinoTextField), 'nothing-matches');
     await tester.pumpAndSettle();
     expect(find.text('No matching issues.'), findsOneWidget);
-    await tester.tap(find.text('Show all'));
+    await tester.tap(all);
     await tester.enterText(find.byType(CupertinoTextField), 'gone.mp4');
     await tester.pumpAndSettle();
     expect(find.byTooltip('/local/gone.mp4'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('metadata repair uses the visible paths and refreshes the issue count', (tester) async {
+    tester.view.physicalSize = const Size(380, 660);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Get.put<DBService>(_Service()..dbMain = _Database());
+    final report = <LibraryHealthIssue>[
+      (status: LibraryHealthStatus.incompleteMetadata, path: '/library/first.mp4', details: ['actress']),
+      (status: LibraryHealthStatus.incompleteMetadata, path: '/library/first-extra.mp4', details: ['poster']),
+      (status: LibraryHealthStatus.incompleteMetadata, path: '/library/second.mp4', details: ['title']),
+      (status: LibraryHealthStatus.incompleteMetadata, path: '/another/first.mp4', details: ['title']),
+    ];
+    final pending = Completer<List<LibraryHealthIssue>>();
+    Set<String>? repaired;
+    late ValueChanged<MetadataRepairProgress> updateProgress;
+    await tester.pumpWidget(GetMaterialApp(
+      home: Builder(builder: (context) => Scaffold(body: TextButton(
+        onPressed: () => showDialog<void>(context: context, builder: (_) => LibraryHealthDialog(
+          root: '/library',
+          check: Future.value(report),
+          repairMetadata: (paths, onProgress) {
+            repaired = paths;
+            updateProgress = onProgress;
+            return pending.future;
+          },
+        )),
+        child: const Text('Check'),
+      ))),
+    ));
+    await tester.tap(find.text('Check'));
+    await tester.pumpAndSettle();
+    final repair = find.widgetWithText(AppButton, 'Repair Metadata from R18');
+    expect(repair, findsNothing);
+    final metadata = find.widgetWithText(AppButton, 'Incomplete metadata');
+    await tester.tap(metadata);
+    final search = find.byType(CupertinoTextField);
+    await tester.enterText(search, 'first');
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(repair).dy, closeTo(tester.getCenter(search).dy, 1));
+    expect(tester.getTopLeft(repair).dx, greaterThan(tester.getTopRight(search).dx));
+    await tester.tap(repair);
+    await tester.pumpAndSettle();
+    expect(repaired, {'/library/first.mp4', '/library/first-extra.mp4'});
+    expect(tester.widget<AppButton>(repair).onPressed, isNull);
+    expect(find.text('0 of 2 processed · 0 updated'), findsOneWidget);
+    updateProgress((processed: 1, total: 2, updated: 1));
+    await tester.pumpAndSettle();
+    final progress = find.byType(LinearProgressIndicator);
+    expect(tester.widget<LinearProgressIndicator>(progress).value, .5);
+    expect(find.text('1 of 2 processed · 1 updated'), findsOneWidget);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(progress, findsOneWidget);
+
+    pending.complete(report.sublist(2));
+    await tester.pumpAndSettle();
+    expect(progress, findsNothing);
+    expect(find.text('No matching issues.'), findsOneWidget);
+    expect(find.descendant(of: metadata, matching: find.text('1')), findsOneWidget);
+    await tester.enterText(find.byType(CupertinoTextField), '');
+    await tester.pumpAndSettle();
+    expect(find.text('second.mp4'), findsOneWidget);
+    expect(repair, findsOneWidget);
   });
 
   for (final status in [LibraryHealthStatus.incompleteMetadata, LibraryHealthStatus.missingFile, LibraryHealthStatus.unreadableFile]) {
@@ -267,7 +371,7 @@ void main() {
           expect(opened?.id, 'local-video');
           expect(opened?.videoPath, '/offline/ABC-001.mp4');
           expect(find.byType(LibraryHealthDialog), findsOneWidget);
-          expect(find.text('Show all'), findsOneWidget);
+          expect(find.widgetWithText(AppButton, 'All issues'), findsOneWidget);
           expect(find.text('ABC-001'), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
@@ -320,21 +424,76 @@ void main() {
   testWidgets('folder and empty-path rows have no video actions', (tester) async {
     await tester.pumpWidget(GetMaterialApp(home: Scaffold(body: LibraryHealthDialog(check: Future.value([
       (status: LibraryHealthStatus.offlineDrive, path: '/Volumes/Offline', details: []),
-      (status: LibraryHealthStatus.missingFile, path: '/missing/folder', details: ['Library folder']),
+      (status: LibraryHealthStatus.missingFolder, path: '/missing/folder', details: ['Library folder']),
       (status: LibraryHealthStatus.incompleteMetadata, path: '', details: ['title']),
     ])))));
     await tester.pumpAndSettle();
     expect(find.byType(scm.ContextMenuWidget), findsNothing);
     expect(find.byType(ExThumbnail), findsNothing);
     for (final label in ['Offline', 'folder', 'Missing path']) {
-      final row = find.ancestor(of: find.text(label).first, matching: find.byType(InkWell));
+      await tester.enterText(find.byType(CupertinoTextField), label == 'Missing path' ? 'title' : label);
+      await tester.pumpAndSettle();
+      final row = find.ancestor(of: find.descendant(of: find.byType(ListView), matching: find.text(label)).first, matching: find.byType(InkWell));
       expect(tester.widget<InkWell>(row).onTap, isNull);
     }
     await tester.tap(find.widgetWithText(AppButton, 'Missing files'.tr));
     await tester.pumpAndSettle();
-    expect(tester.widget<AppButton>(find.widgetWithText(AppButton, 'Delete all'.tr)).onPressed, isNull);
+    expect(find.byTooltip('Move to Deleted Items'.tr), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('offline playback waits for the drive and cancellation stops retries', (tester) async {
+    const root = '/Volumes/Offline';
+    LibraryAvailability.roots[root] = LibraryHealthStatus.offlineDrive;
+    addTearDown(LibraryAvailability.reset);
+    await tester.pumpWidget(GetMaterialApp(home: const Scaffold()));
+    final result = showDialog<bool>(context: Get.context!, builder: (_) =>
+      VideoRecoveryDialog(video: Videos(id: 'v', videoPath: '$root/video.mp4')));
+    await tester.pumpAndSettle();
+    expect(find.text('Drive offline'), findsOneWidget);
+    expect(find.text('Locate file'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(await result, isNull);
+    LibraryAvailability.reset();
+    await tester.pump(const Duration(seconds: 3));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final moved in [false, true]) {
+    testWidgets('playback resumes after reconnect or a move from an offline drive, moved=$moved', (tester) async {
+      final folder = Directory.systemTemp.createTempSync('kuraku_reconnect_');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final path = '${folder.path}/video.mp4';
+      final db = (await tester.runAsync(() async {
+        final db = await SqliteTestDatabase.open();
+        await db.execute('CREATE TABLE videos (id TEXT, video_path TEXT, root_path TEXT, is_deleted INTEGER, auto_hidden INTEGER DEFAULT 0)');
+        await db.execute('CREATE TABLE video_file_identity (video_id TEXT, filesize INTEGER, modified_at INTEGER, fingerprint TEXT)');
+        await db.insert('videos', {'id': 'v', 'video_path': path, 'root_path': folder.path, 'is_deleted': 1, 'auto_hidden': 1});
+        return db;
+      }))!;
+      addTearDown(() => tester.runAsync(db.close));
+      Get.put<DBService>(_Service()..dbMain = db);
+      final oldRoot = moved ? '${folder.path}/offline' : folder.path;
+      LibraryAvailability.roots[oldRoot] = LibraryHealthStatus.offlineDrive;
+      addTearDown(LibraryAvailability.reset);
+      await tester.pumpWidget(GetMaterialApp(home: const Scaffold()));
+      final video = Videos(id: 'v', videoPath: '$oldRoot/old.mp4');
+      final result = showDialog<bool>(context: Get.context!, builder: (_) => VideoRecoveryDialog(video: video));
+      await tester.pumpAndSettle();
+      File(path).writeAsBytesSync([1]);
+      if (!moved) LibraryAvailability.reset();
+      await tester.pump(const Duration(seconds: 2));
+      for (var i = 0; i < 30 && video.videoPath != path; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      expect(video.videoPath, path);
+      expect(await result, isTrue);
+    });
+  }
 
   testWidgets('failed checks show an error instead of a healthy report', (tester) async {
     final check = Completer<List<LibraryHealthIssue>>();

@@ -8,6 +8,7 @@ import 'package:ex_kit/ex.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show Icons, Tooltip;
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:get/get.dart';
@@ -26,6 +27,7 @@ import '../../core/app_translations.dart';
 import '../../data/api/api_kuraku.dart';
 import '../../data/database/db_search_site.dart';
 import '../../data/database/db_videos.dart';
+import '../../data/database/library_availability.dart';
 import '../../data/models/videos_entity.dart';
 import '../../modules/home/home_controller.dart';
 import '../../modules/home/home_panel/home_panel_metadata.dart';
@@ -455,7 +457,16 @@ class _ExThumbnailState extends State<ExThumbnail> {
       onDownload: widget.onDownload,
       screenshotItems: widget.screenshotItems,
       screenshotItemIndex: widget.screenshotItemIndex,
-      child: child,
+      child: (widget.videoPath ?? '').isEmpty ? child : Obx(() {
+        if (!LibraryAvailability.offline(widget.videoPath!)) return child;
+        return Stack(children: [
+          child,
+          Positioned(top: 4, right: 4, child: Tooltip(message: 'Drive offline'.tr,
+            child: const DecoratedBox(decoration: BoxDecoration(color: Color(0xB3000000), shape: BoxShape.circle),
+              child: Padding(padding: EdgeInsets.all(4), child: Icon(Icons.cloud_off_outlined,
+                size: 14, color: CupertinoColors.white))))),
+        ]);
+      }),
     );
   }
 }

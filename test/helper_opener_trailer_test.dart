@@ -195,11 +195,10 @@ void main() {
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
-      expect(find.text('ABP-001'), findsWidgets);
-      expect(find.text('Test title'), findsOneWidget);
+      expect(find.text('ABP-001 Test title'), findsOneWidget);
       expect(find.byTooltip('Close'), findsOneWidget);
-      expect(find.byWidgetPredicate((widget) => widget is DecoratedBox &&
-        widget.decoration is BoxDecoration && (widget.decoration as BoxDecoration).color == Colors.black54), findsNothing);
+      expect(find.descendant(of: find.byType(Chewie), matching: find.byWidgetPredicate((widget) => widget is DecoratedBox &&
+        widget.decoration is BoxDecoration && (widget.decoration as BoxDecoration).color == Colors.black54)), findsNothing);
       final playerSize = tester.getSize(find.byType(VideoPlayer));
       expect(playerSize.aspectRatio, closeTo(size.aspectRatio, .001));
       expect(tester.getRect(find.byType(Chewie)).bottom, lessThanOrEqualTo(584));

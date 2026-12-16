@@ -180,7 +180,9 @@ class PageChatView extends GetView<PageChatController> {
   }
 
   Future<void> _showShortcuts(BuildContext context) => showDialog<void>(context: context, builder: (context) => AppDialog(
-    title: Text('Chat shortcuts'.tr),
+    icon: Icons.keyboard_outlined,
+    subtitle: 'Navigate conversations and use the composer with your keyboard.'.tr,
+    title: 'Chat shortcuts'.tr,
     content: SizedBox(width: 360, child: Column(mainAxisSize: MainAxisSize.min, children: [
       for (final shortcut in const [
         ('⌘ N', 'New chat'), ('⌘ W', 'Delete chat immediately'), ('⌘ F', 'Search chats'),
@@ -192,7 +194,7 @@ class PageChatView extends GetView<PageChatController> {
         Text(AppShortcut.label(shortcut.$1), style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
       ])),
     ])),
-    actions: [AppButton(onPressed: () => Navigator.pop(context), child: Text('Close'.tr))],
+    actions: [AppButton(variant: AppButtonVariant.outlined, onPressed: () => Navigator.pop(context), child: Text('Close'.tr))],
   ));
 
   Widget _sidebar({bool closeOnSelect = false}) {
@@ -573,23 +575,29 @@ class PageChatView extends GetView<PageChatController> {
 
   Future<void> _translateTitle(BuildContext context, String title) {
     Future<String>? translation;
-    return showDialog<void>(context: context, builder: (context) => StatefulBuilder(builder: (context, setState) => AppDialog(
-      title: Text('Indonesian translation'.tr, style: TextStyle(fontSize: 16)),
-      content: SizedBox(width: 540, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SelectableText(title, style: TextStyle(fontSize: 12, color: AppColor.muted)),
-          const SizedBox(height: 16),
-          FutureBuilder<String>(future: translation ??= controller.translateTitle(title), builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) return const CupertinoActivityIndicator();
-            if (snapshot.hasError) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(snapshot.error is ChatException ? (snapshot.error as ChatException).message.tr : 'Could not load or save the translation.'.tr, style: const TextStyle(fontSize: 12)),
-              AppButton(onPressed: () => setState(() => translation = null), child: Text('Retry translation'.tr)),
-            ]);
-            return SelectableText(snapshot.data ?? '', style: const TextStyle(fontSize: 14));
-          }),
-        ],
-      ))),
-      actions: [AppButton(onPressed: () => Navigator.pop(context), child: Text('Close'.tr))],
+    return showDialog<void>(context: context, builder: (context) => StatefulBuilder(builder: (context, setState) => FutureBuilder<String>(
+      future: translation ??= controller.translateTitle(title),
+      builder: (context, snapshot) {
+        final busy = snapshot.connectionState != ConnectionState.done;
+        return AppDialog(
+          icon: Icons.translate,
+          subtitle: 'Compare the original title and its translation.'.tr,
+          title: 'Indonesian translation'.tr,
+          content: SizedBox(width: 540, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SelectableText(title, style: TextStyle(fontSize: 12, color: AppColor.muted)),
+              const SizedBox(height: 16),
+              if (busy) const CupertinoActivityIndicator()
+              else if (snapshot.hasError) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(snapshot.error is ChatException ? (snapshot.error as ChatException).message.tr : 'Could not load or save the translation.'.tr, style: const TextStyle(fontSize: 12)),
+                AppButton(onPressed: () => setState(() => translation = null), child: Text('Retry translation'.tr)),
+              ])
+              else SelectableText(snapshot.data ?? '', style: const TextStyle(fontSize: 14)),
+            ],
+          ))),
+          actions: [AppButton(variant: AppButtonVariant.outlined, onPressed: () => Navigator.pop(context), child: Text('Close'.tr))],
+        );
+      },
     )));
   }
 
@@ -625,13 +633,26 @@ class PageChatView extends GetView<PageChatController> {
         insetPadding: const EdgeInsets.all(24),
         child: SizedBox(width: 960, height: MediaQuery.sizeOf(context).height * .8,
           child: Column(children: [
-            Padding(padding: const EdgeInsets.only(left: 16, right: 4), child: Row(children: [
+            Padding(padding: const EdgeInsets.all(16), child: AppDialogHeader(
+              icon: Icons.image_outlined,
+              title: 'Image preview'.tr,
+              subtitle: '← Previous · → Next · ↓ Close'.tr,
+            )),
+            Expanded(child: LayoutBuilder(builder: (context, constraints) => InteractiveViewer(
+              key: ValueKey(index), minScale: 1, maxScale: 5,
+              child: ExThumbnail(imageUrl: image.url, videoCode: image.code,
+                width: constraints.maxWidth, height: constraints.maxHeight,
+                fitUrl: BoxFit.contain, backdropColor: Colors.black),
+            ))),
+            Padding(padding: const EdgeInsets.all(12), child: Row(children: [
               Expanded(child: Tooltip(message: 'Copy code'.tr, child: AppButton(
+                variant: AppButtonVariant.outlined,
                 onPressed: () => _copy(context, image.code),
                 style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: AppColor.text),
                 child: Text(image.code, maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
               ))),
+              const SizedBox(width: 8),
               Text('${index + 1} / ${images.length}', style: TextStyle(fontSize: 11, color: AppColor.muted)),
               AppIconButton(tooltip: 'Previous image (←)'.tr, onPressed: index > 0 ? () => move(-1) : null,
                 icon: const HugeIcon(icon: HugeIcons.strokeRoundedArrowLeft01, size: AppStyle.iconSize)),
@@ -640,14 +661,6 @@ class PageChatView extends GetView<PageChatController> {
               AppIconButton(tooltip: 'Close preview'.tr, onPressed: () => Navigator.pop(context),
                 icon: const HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: AppStyle.iconSize)),
             ])),
-            Expanded(child: LayoutBuilder(builder: (context, constraints) => InteractiveViewer(
-              key: ValueKey(index), minScale: 1, maxScale: 5,
-              child: ExThumbnail(imageUrl: image.url, videoCode: image.code,
-                width: constraints.maxWidth, height: constraints.maxHeight,
-                fitUrl: BoxFit.contain, backdropColor: Colors.black),
-            ))),
-            Padding(padding: const EdgeInsets.all(8), child: Text('← Previous · → Next · ↓ Close'.tr,
-              style: TextStyle(fontSize: 11, color: AppColor.muted))),
           ]),
         ),
       )));
@@ -777,7 +790,9 @@ class PageChatView extends GetView<PageChatController> {
   Future<void> _editChat(BuildContext context, ChatConversation chat, {required bool deleting}) async {
     var title = chat.title;
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AppConfirmDialog(
-      title: Text(deleting ? 'Delete chat?'.tr : 'Rename chat'.tr, style: const TextStyle(fontSize: 14)),
+      icon: deleting ? Icons.delete_outline : Icons.edit_outlined,
+      title: deleting ? 'Delete chat?'.tr : 'Rename chat'.tr,
+      subtitle: (deleting ? 'Review what will be removed permanently.' : 'Choose a new title for this conversation.').tr,
       content: deleting
         ? Text('This conversation and its draft will be deleted. This cannot be undone.'.tr, style: TextStyle(fontSize: 12))
         : AppTextFormField(
@@ -811,7 +826,9 @@ class PageChatView extends GetView<PageChatController> {
 
   Future<void> _deleteAllChats(BuildContext context) async {
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AppConfirmDialog(
-      title: Text('Delete all chats?'.tr, style: TextStyle(fontSize: 14)),
+      icon: Icons.delete_outline,
+      subtitle: 'Confirm deletion of all conversations.'.tr,
+      title: 'Delete all chats?'.tr,
       content: Text('All conversations, messages, and drafts will be deleted. This cannot be undone.'.tr, style: TextStyle(fontSize: 12)),
       actions: [
         AppDialogAction(onPressed: () => Navigator.pop(context, false), child: Text('Cancel'.tr, style: TextStyle(fontSize: 13))),

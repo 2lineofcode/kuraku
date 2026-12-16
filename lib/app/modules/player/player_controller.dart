@@ -1077,11 +1077,6 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
                                 behavior: HitTestBehavior.opaque,
                                 onDoubleTap: () async {
                                   if (selected) return;
-                                  final path = item.videoPath;
-                                  if (path == null || path.isEmpty || !File(path).existsSync()) {
-                                    await HelperToast.warn('Cant access video file'.tr);
-                                    return;
-                                  }
                                   await Overlayment.dismissLast();
                                   await changeVideo(item);
                                 },
@@ -1156,7 +1151,8 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
     if (_openingVideo) return;
     _openingVideo = true;
     try {
-      if (!await _openVideo(newVideo)) return;
+      if ((newVideo.rootPath ?? '').isNotEmpty && !await HelperOpener.ensureVideoAvailable(newVideo)) return;
+      if (isClosed || !await _openVideo(newVideo)) return;
       final vrDetection = _vrDetection;
       currentVideo.value = newVideo;
       await generatePlaylist();

@@ -20,8 +20,8 @@ class LibraryRelocation {
   final Library source, destination;
   final List<RelocatedVideo> entries;
   int count(RelocationStatus status) => entries.where((entry) => entry.status == status).length;
-  bool get canApply => count(RelocationStatus.conflict) == 0
-    && (entries.isEmpty || count(RelocationStatus.matched) + count(RelocationStatus.unverified) > 0);
+  bool get partial => count(RelocationStatus.conflict) > 0;
+  bool get canApply => partial ? count(RelocationStatus.matched) > 0 : (entries.isEmpty || count(RelocationStatus.matched) + count(RelocationStatus.unverified) > 0);
 
   static Future<String> _canonical(String root) async {
     root = p.normalize(p.absolute(root));
@@ -77,7 +77,7 @@ class LibraryRelocation {
       } else if (await FileSystemEntity.type(newPath) != FileSystemEntityType.notFound) {
         identity = await VideoFileIdentity.read(newPath);
         final sourceExists = await File(oldPath).exists();
-        final original = sourceExists ? await VideoFileIdentity.read(oldPath, cached: identities[video.id]) : identities[video.id];
+        final original = identities[video.id] ?? (sourceExists ? await VideoFileIdentity.read(oldPath) : null);
         if (identity == null || sourceExists && original == null) {
           status = RelocationStatus.conflict;
           reason = 'The file could not be read.';
@@ -116,20 +116,30 @@ class LibraryRelocation {
       if (paths.length != entries.length || entries.any((entry) => paths[entry.id] != entry.oldPath)) {
         throw StateError('The library changed. Open a new preview.');
       }
-      for (final entry in entries) {
+      final accepted = entries.where((entry) => !partial || entry.status == RelocationStatus.matched).toList();
+      for (final entry in accepted) {
         if (entry.identity != null
             ? await VideoFileIdentity.read(entry.newPath, cached: entry.identity) != entry.identity
             : await FileSystemEntity.type(entry.newPath) != FileSystemEntityType.notFound) {
           throw StateError('The files changed. Build a new preview before applying.');
         }
       }
-      final updated = current.single..rootFolder = destination.rootFolder
+      final updated = (partial ? Library(alias: p.basename(destination.rootFolder!)) : current.single)..rootFolder = destination.rootFolder
         ..images = fresh.destination.images..videos = fresh.destination.videos..subFolder = fresh.destination.subFolder..totalVideo = fresh.destination.totalVideo;
+      if (partial) {
+        final moved = accepted.map((entry) => entry.oldPath).toSet();
+        final remaining = current.single;
+        remaining.videos = remaining.videos?.where((path) => !moved.contains(path)).toList();
+        remaining.totalVideo = remaining.videos?.length ?? 0;
+        await DBLibrary.update(remaining, executor: txn);
+        updated.videos = accepted.map((entry) => entry.newPath).toList();
+        updated.totalVideo = accepted.length;
+      }
       await DBLibrary.commitScan([updated], executor: txn,
-        moves: [for (final entry in entries) {
+        moves: [for (final entry in accepted) {
           'id': entry.id, 'oldPath': entry.oldPath, 'newPath': entry.newPath, 'newRoot': destination.rootFolder!,
         }],
-        identities: {for (final entry in entries) if (entry.identity != null) entry.newPath: entry.identity!},
+        identities: {for (final entry in accepted) if (entry.identity != null) entry.newPath: entry.identity!},
       );
     });
   }

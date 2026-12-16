@@ -69,17 +69,11 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   @override
   Widget build(BuildContext context) {
     final release = widget.release;
-    return AppDialog(
+    return PopScope(canPop: !opening, child: AppDialog(
       maxWidth: 560,
-      title: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Update available'.tr),
-        if (failed) Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Semantics(liveRegion: true, child: Text('Could not open your browser. Try again or copy this link:'.tr,
-            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error))),
-        ),
-        if (failed) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(release.releaseUrl.toString(), style: const TextStyle(fontSize: 11))),
-      ]),
+      icon: Icons.system_update_alt,
+      subtitle: 'Review the release before downloading.'.tr,
+      title: 'Update available'.tr,
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('KuraKu @{version}'.trNamed({'version': release.version}), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
@@ -105,18 +99,25 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         SelectableText(release.notes.trim().isEmpty ? 'No release notes were provided.'.tr : release.notes, style: const TextStyle(fontSize: 12)),
       ]),
       actions: [
-        AppButton(onPressed: () => Navigator.of(context).pop(), child: Text('Close'.tr)),
+        if (failed) SizedBox(width: double.infinity, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Semantics(liveRegion: true, child: Text('Could not open your browser. Try again or copy this link:'.tr,
+            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error))),
+          const SizedBox(height: 6),
+          SelectableText(release.releaseUrl.toString(), style: const TextStyle(fontSize: 11)),
+        ])),
+        AppButton(variant: AppButtonVariant.outlined, onPressed: opening ? null : () => Navigator.of(context).pop(), child: Text('Close'.tr)),
         AppButton(
-          variant: release.downloadUrl == null ? AppButtonVariant.filled : AppButtonVariant.outlined,
+          variant: AppButtonVariant.outlined,
           onPressed: opening ? null : () => open(release.releaseUrl),
           child: Text('View release'.tr),
         ),
         if (release.downloadUrl != null) AppButton(
-          variant: AppButtonVariant.filled,
+          variant: AppButtonVariant.outlined,
+          isLabelBold: true,
           onPressed: opening ? null : () => open(release.downloadUrl!),
           child: Text('Download update'.tr),
         ),
       ],
-    );
+    ));
   }
 }

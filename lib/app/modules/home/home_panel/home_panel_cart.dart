@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:overlayment/overlayment.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../core/app_color.dart';
 import '../../../core/app_logging.dart';
@@ -193,14 +194,17 @@ mixin HomePanelCart {
     await Overlayment.dismissLast();
 
     AppConfirmDialog.show(
-      isDismissible: false,
-      title: Text('Are you sure?'.tr, style: TextStyle(fontSize: 14)),
-      content: Text(videos.length == 1
-        ? 'Delete "@{title}"? this action can\'t be undo'.trNamed({'title': '${videos.single.title}'})
-        : 'Delete this video files? this action can\'t be undo'.tr, style: TextStyle(fontSize: 12)).pOnly(top: 8),
+      icon: Icons.delete_outline,
+      subtitle: videos.length == 1
+        ? 'This video file will be permanently deleted from disk.'.tr
+        : '@count video files will be permanently deleted from disk.'.trParams({'count': '${videos.length}'}),
+      title: (videos.length == 1 ? 'Delete file?' : 'Delete files?').tr,
+      content: videos.length == 1 ? Text(p.basename(videos.single.videoPath ?? '')) : null,
       actions: [
+        AppDialogAction(child: Text('Cancel'.tr), onPressed: () => Get.back()),
         AppDialogAction(
-          child: Text('Yes'.tr, style: TextStyle(color: Vx.red500, fontSize: 13)),
+          isDestructiveAction: true,
+          child: Text('Delete permanently'.tr),
           onPressed: () async {
             Get.back();
             var deleted = 0;
@@ -222,10 +226,6 @@ mixin HomePanelCart {
             await _refreshState();
           },
         ),
-        AppDialogAction(
-          child: Text('No'.tr, style: TextStyle(fontSize: 13)),
-          onPressed: () => Get.back(),
-        ),
       ],
     );
   }
@@ -234,19 +234,9 @@ mixin HomePanelCart {
   // ? Play Videos
   // ────────────────────────────────────────────────────────────────
   static Future<void> _playVideos() async {
-    final playableVideos = _controller.cart.where((video) {
-      final path = (video.videoPath ?? '').trim();
-      if (path.isEmpty) return false;
-      return File(path).existsSync();
-    }).toList();
-
-    if (playableVideos.isEmpty) {
-      await HelperToast.warn('No playable video found. Check your external drive connection.'.tr);
-      return;
-    }
-
+    final videos = _controller.cart.toList();
     await Overlayment.dismissLast();
-    await HelperOpener.openVideoFile(playableVideos.first, playlist: playableVideos);
+    await HelperOpener.openVideoPlaylist(videos);
   }
 
   static Future<void> _openInGridPlayer() async {

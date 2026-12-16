@@ -167,10 +167,9 @@ class PageProfileView extends GetView<PageProfileController> {
       builder: (dialogContext) => Obx(() => PopScope(
         canPop: !controller.isSaving.value,
         child: AppConfirmDialog(
-          title: Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Text('Edit profile'.tr, textAlign: TextAlign.left, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-          ),
+          icon: Icons.person_outline,
+          title: 'Edit profile'.tr,
+          subtitle: 'Change the name shown on your profile.'.tr,
           content: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Semantics(label: 'Display name'.tr, child: AppTextField(
               controller: controller.tecName,

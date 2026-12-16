@@ -88,6 +88,17 @@ void main() {
   });
   tearDown(Get.reset);
 
+  test('background enrichment fills gaps without changing edited metadata', () async {
+    final before = Map.of(main.row);
+    expect(await HomePanelLibrary.repairVideoMetadata(Videos.fromJson(main.row), fillOnly: true), isTrue);
+    expect(main.row['video_code'], 'NAAC-066');
+    expect(main.row['director'], 'Director');
+    for (final field in ['title', 'poster', 'duration', 'duration_formated', 'release_date', 'release_date_formated']) {
+      expect(main.row[field], before[field], reason: field);
+    }
+    expect(await HomePanelLibrary.repairVideoMetadata(Videos.fromJson(main.row), fillOnly: true), isFalse);
+  });
+
   test('repairs existing offline metadata without replacing local identity or user data', () async {
     final before = Map.of(main.row);
     expect(await HomePanelLibrary.repairVideoMetadata(Videos.fromJson(main.row)), isTrue);

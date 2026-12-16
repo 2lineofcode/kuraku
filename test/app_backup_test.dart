@@ -154,16 +154,18 @@ void main() {
     expect(() => AppBackup.decode(jsonEncode(old)), throwsFormatException);
   });
 
-  test('v19 and early v20 backups without migration history remain restorable', () async {
+  test('legacy backups keep manual deletions and support missing migration history', () async {
     await _seed(db);
     final backup = await AppBackup.capture(db, pref);
     expect(backup.count('r18_migration'), 1);
-    for (final version in [19, DBUpdate.version]) {
+    for (final version in [18, 19, 20]) {
       final data = jsonDecode(backup.encode()) as Map<String, dynamic>;
       data['database_version'] = version;
       data['tables'].remove('r18_migration');
+      for (final row in data['tables']['videos']) { row.remove('auto_hidden'); }
       final legacy = AppBackup.decode(jsonEncode(data));
       expect(legacy.count('r18_migration'), 0);
+      expect(jsonDecode(legacy.encode())['tables']['videos'], everyElement(containsPair('auto_hidden', 0)));
       await legacy.validate(database: db);
       expect(await db.query('r18_migration'), hasLength(1));
     }
@@ -171,6 +173,7 @@ void main() {
 
   test('round trip preserves metadata, relationships, history and settings without video files or PIN', () async {
     await _seed(db);
+    await db.execute("UPDATE videos SET is_deleted=1, auto_hidden=1 WHERE id='v1'");
     pref.values[AppPref.playerSubtitleAppearanceKey] = {'fontSize': 48, 'background': false};
     final backup = await AppBackup.capture(db, pref);
     expect(backup.favorites, 1);

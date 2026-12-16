@@ -1,5 +1,7 @@
 platform :osx, '12.0'
 
+require 'open3'
+
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
 
@@ -39,11 +41,21 @@ end
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_macos_build_settings(target)
+    if target.name == 'irondash_engine_context'
+      # Patch a generated copy so other projects keep the original Pub package.
+      source = target.source_build_phase.files.map(&:file_ref).find { |file| file.name == 'EngineContextPlugin.m' }
+      raise 'Cannot find the irondash engine context source' unless source
+
+      patch = File.join(__dir__, 'irondash_engine_context.patch')
+      patched, errors, result = Open3.capture3('/usr/bin/patch', '-f', '-s', '-o', '-', source.real_path.to_s, patch)
+      raise "Cannot patch irondash_engine_context: #{patched}#{errors}" unless result.success?
+
+      File.write(installer.sandbox.root.join('EngineContextPlugin.m'), patched)
+      source.source_tree = 'SOURCE_ROOT'
+      source.path = 'EngineContextPlugin.m'
+    end
     target.build_configurations.each do |config|
       config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '12.0'
-      if target.name == 'HotKey'
-        config.build_settings['SWIFT_SUPPRESS_WARNINGS'] = 'YES'
-      end
     end
   end
 end

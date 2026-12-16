@@ -29,7 +29,7 @@ class _Database implements Database {
       List<Object?>? whereArgs, String? groupBy, String? having, String? orderBy, int? limit, int? offset}) async {
     calls.add(table);
     if (table == 'videos') {
-      expect(where, 'is_deleted = 0');
+      expect(where, 'is_deleted = 0 OR auto_hidden = 1');
       expect(columns, containsAll(['video_path', 'actress', 'category']));
     }
     return [];
@@ -84,12 +84,36 @@ void main() {
     expect(issues.first.details, ['video_code', 'title', 'poster', 'release_date', 'duration', 'actress', 'category']);
   });
 
+  test('cast metadata accepts kana and kanji names and still flags nameless entries', () async {
+    final kana = await File('${folder.path}/kana.mp4').writeAsBytes([1]);
+    final kanji = await File('${folder.path}/kanji.mp4').writeAsBytes([1]);
+    final unnamed = await File('${folder.path}/unnamed.mp4').writeAsBytes([1]);
+    final issues = await LibraryHealthCheck.inspect([], [
+      _video(kana.path)..['actress'] = '[{"name_romaji":"","name_kana":"はな"}]',
+      _video(kanji.path)..['actress'] = '[{"name_romaji":null,"name_kanji":"花"}]',
+      _video(unnamed.path)..['actress'] = '[{"name_kana":"はな"},{"id":1,"name_kana":" "}]',
+    ], mountedRoots: {});
+    final issue = issues.single;
+    expect(issue.status, LibraryHealthStatus.incompleteMetadata);
+    expect(issue.path, unnamed.path);
+    expect(issue.details, ['actress']);
+  });
+
   test('missing and unset library folders are reported even without video records', () async {
     final missing = '${folder.path}/gone';
     final issues = await LibraryHealthCheck.inspect([Library(rootFolder: missing), Library()], [], mountedRoots: {});
     expect(issues.map((issue) => issue.path), [missing, '']);
-    expect(issues.every((issue) => issue.status == LibraryHealthStatus.missingFile), isTrue);
+    expect(issues.every((issue) => issue.status == LibraryHealthStatus.missingFolder), isTrue);
     expect(issues.first.details, ['Library folder']);
+  });
+
+  test('a missing folder groups its missing videos into one issue', () async {
+    final root = '${folder.path}/gone';
+    final issues = await LibraryHealthCheck.inspect([Library(rootFolder: root)], [
+      _video('$root/one.mp4')..['root_path'] = root,
+      _video('$root/two.mp4')..['root_path'] = root,
+    ], mountedRoots: {});
+    expect(issues.single.status, LibraryHealthStatus.missingFolder);
   });
 
   test('unmounted drives are counted once and their files are never marked missing', () async {
@@ -111,7 +135,7 @@ void main() {
     expect(issues.single.path, path);
   });
 
-  test('run reads active records only and never writes to the database', () async {
+  test('run reads active and automatically hidden records and never writes to the database', () async {
     final database = _Database();
     Get.put<DBService>(_Service()..dbMain = database);
     expect(await LibraryHealthCheck.run(), isEmpty);

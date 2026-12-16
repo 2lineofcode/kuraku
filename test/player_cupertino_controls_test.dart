@@ -434,7 +434,7 @@ void main() {
     await tester.tap(find.byTooltip('Subtitles'));
     await tester.pumpAndSettle();
     expect(find.descendant(
-      of: find.widgetWithText(CupertinoButton, 'English CC · eng'),
+      of: find.widgetWithText(MenuItemButton, 'English CC · eng'),
       matching: find.byIcon(CupertinoIcons.check_mark),
     ), findsOneWidget);
     await tester.tap(find.text('Subtitle settings…'));
@@ -450,7 +450,7 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.text('Subtitle settings'), findsOneWidget);
-    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Close')).onPressed, isNull);
+    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Close')).onPressed, isNull);
     flush.complete();
     await tester.pumpAndSettle();
     expect(find.text('Subtitle settings'), findsNothing);
@@ -517,13 +517,26 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 3));
     expect(find.text('1.50×'), findsOneWidget);
+    final panel = find.byWidgetPredicate((widget) => widget is Material && widget.color == const Color(0xFF1C1C1E));
+    final lastSpeed = find.widgetWithText(MenuItemButton, '2.00×');
+    expect(tester.getBottomLeft(panel).dy - tester.getBottomLeft(lastSpeed).dy, lessThanOrEqualTo(6));
+    expect(find.descendant(
+      of: find.widgetWithText(MenuItemButton, '1.00×'),
+      matching: find.byIcon(CupertinoIcons.check_mark),
+    ), findsOneWidget);
     await tester.tap(find.text('1.50×'));
     await tester.pumpAndSettle();
     expect(controller.playbackSpeed.value, 1.5);
     expect(find.text('1.50×'), findsOneWidget, reason: 'the popover closes after selection');
     await tester.tap(find.byTooltip('Subtitles'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Off'));
+    final off = find.widgetWithText(MenuItemButton, 'Off');
+    expect(tester.getSize(off).width, lessThanOrEqualTo(200));
+    final settings = find.widgetWithText(MenuItemButton, 'Subtitle settings…');
+    expect(tester.getBottomLeft(panel).dy - tester.getBottomLeft(settings).dy, lessThanOrEqualTo(6));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(controller.subtitle, 'no');
     expect(find.text('Load subtitle file…'), findsNothing);

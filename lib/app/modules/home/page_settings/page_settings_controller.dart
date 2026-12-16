@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:ex_kit/ex.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show Icons;
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:get/get.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -473,7 +474,9 @@ class PageSettingsController extends GetxController {
       await WatchSessionTracker.flushAll();
       final current = await AppBackup.capture(Get.find<DBService>().dbMain, appSetting.pref);
       final confirmed = await Get.dialog<bool>(AppDialog(
-        title: Text('Restore Preview'.tr),
+        icon: Icons.restore,
+        subtitle: 'Compare your current data with the backup.'.tr,
+        title: 'Restore Preview'.tr,
         content: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('Backup created: @{date}'.trNamed({'date': backup.createdAt})),
           const SizedBox(height: 12),
@@ -504,7 +507,7 @@ class PageSettingsController extends GetxController {
         ]),
         actions: [
           AppButton(onPressed: () => Get.back(result: false), variant: AppButtonVariant.outlined, label: 'Cancel'.tr),
-          AppButton(onPressed: () => Get.back(result: true), label: 'Restore on next startup'.tr),
+          AppButton(variant: AppButtonVariant.outlined, onPressed: () => Get.back(result: true), label: 'Restore on next startup'.tr),
         ],
       )) ?? false;
       if (!confirmed) return;
@@ -520,16 +523,22 @@ class PageSettingsController extends GetxController {
   }
 
   Future<void> onResetAll() async {
-    await _openDialogConfirm(
-      onYes: () async {
-        Get.back();
-        final chat = Get.isRegistered<PageChatController>() && !Get.isPrepared<PageChatController>() ? Get.find<PageChatController>() : null;
-        if (chat != null) await chat.stopResponse();
-        if (chat != null && !await chat.flushDraft()) return;
-        await Get.find<DBService>().deleteAllData();
-        if (chat != null) await chat.reload();
-        await Get.find<HomeController>().onRefreshAllContent();
-      },
+    AppConfirmDialog.show(
+      icon: Icons.restart_alt,
+      title: 'Reset app data?'.tr,
+      subtitle: 'This clears the library, playlists, history, and chats from KuraKu. Video files stay on disk.'.tr,
+      actions: [
+        AppDialogAction(child: Text('Cancel'.tr), onPressed: () => Get.back()),
+        AppDialogAction(isDestructiveAction: true, child: Text('Reset data'.tr), onPressed: () async {
+          Get.back();
+          final chat = Get.isRegistered<PageChatController>() && !Get.isPrepared<PageChatController>() ? Get.find<PageChatController>() : null;
+          if (chat != null) await chat.stopResponse();
+          if (chat != null && !await chat.flushDraft()) return;
+          await Get.find<DBService>().deleteAllData();
+          if (chat != null) await chat.reload();
+          await Get.find<HomeController>().onRefreshAllContent();
+        }),
+      ],
     );
   }
 
@@ -541,7 +550,9 @@ class PageSettingsController extends GetxController {
       version = await R18Updater.update(
         onStatus: (message) => home.footerText.value = message,
         confirm: (version, local) async => await Get.dialog<bool>(AppConfirmDialog(
-          title: Text('Update R18 DB'.tr),
+          icon: Icons.storage_outlined,
+          subtitle: 'Review the catalog update before installing.'.tr,
+          title: 'Update R18 DB'.tr,
           content: Text((local ? 'Local R18 version @{version} is available. Import it?' : 'R18 version @{version} is available. Download and install?').trNamed({'version': '$version'})),
           actions: [
             AppDialogAction(onPressed: () => Get.back(result: false), child: Text('Cancel'.tr)),
@@ -566,29 +577,6 @@ class PageSettingsController extends GetxController {
     }
     home.footerText.value = R18Updater.status.value;
     await HelperToast.success('R18 updated. Ready to use.'.tr);
-  }
-
-  Future<void> _openDialogConfirm({
-    void Function()? onYes,
-    String? title,
-    String? message,
-  }) async {
-    AppConfirmDialog.show(
-      title: Text(title ?? 'Are you sure?'.tr, style: TextStyle(fontSize: 14)),
-      content: message != null ? Text(message, style: TextStyle(fontSize: 12)).pOnly(top: 8) : null,
-      actions: [
-        AppDialogAction(
-          onPressed: onYes,
-          child: Text('Yes'.tr, style: TextStyle(color: Vx.red500, fontSize: 13)),
-        ),
-        AppDialogAction(
-          child: Text('No'.tr, style: TextStyle(fontSize: 13)),
-          onPressed: () {
-            Get.back();
-          },
-        ),
-      ],
-    );
   }
 
   // ────────────────────────────────────────────────────────────────

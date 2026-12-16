@@ -21,6 +21,7 @@ import 'package:kuraku/app/modules/home/page_download/page_download_view.dart';
 import 'package:kuraku/app/modules/widgets/widget_controls.dart';
 import 'package:kuraku/app/modules/widgets/widget_screenshot_source.dart';
 import 'package:kuraku/app/modules/widgets/widget_style.dart';
+import 'package:kuraku/app/modules/widgets/widget_surfaces.dart';
 import 'package:kuraku/app/utils/helper_opener.dart';
 
 import 'icon_finder.dart';
@@ -52,12 +53,16 @@ class _HistoryController extends _Controller {
   String? revealed;
   int refreshes = 0;
   int opened = 0;
+  Completer<void>? refreshing;
   @override
   Future<void> revealOutput(String path) async { revealed = path; }
   @override
   Future<void> deleteDownloadHistory(Activity activity) async { history.remove(activity); }
   @override
-  Future<void> loadDownloadHistory() async { refreshes++; }
+  Future<void> loadDownloadHistory() async {
+    refreshes++;
+    await refreshing?.future;
+  }
   @override
   Future<void> openDialogDownload() async { opened++; }
 }
@@ -277,7 +282,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Clear all requires Yes and preserves history when choosing No', (tester) async {
+  testWidgets('Clear history requires confirmation and Cancel preserves saved searches', (tester) async {
     final tab = _HistoryTab(1);
     addTearDown(tab.dispose);
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: _SearchView(controller: tab))));
@@ -287,14 +292,14 @@ void main() {
     await tester.tap(find.text('Clear all'));
     await tester.pumpAndSettle();
     expect(tab.history, ['/top-weekly', '/top-monthly']);
-    await tester.tap(find.text('No'));
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(tab.history, ['/top-weekly', '/top-monthly']);
     await tester.tap(find.byType(CupertinoTextField));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Yes'));
+    await tester.tap(find.text('Clear history'));
     await tester.pumpAndSettle();
     expect(tab.history, isEmpty);
     expect(tab.historySuggestions, isEmpty);
@@ -639,7 +644,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Cupertino download history fits narrow windows and preserves actions', (tester) async {
+  testWidgets('Download history fits narrow windows and preserves actions', (tester) async {
     tester.view.physicalSize = const Size(340, 450);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -660,19 +665,30 @@ void main() {
         await tester.pumpAndSettle();
       }
       await open();
-      expect(find.byType(CupertinoPopupSurface), findsOneWidget);
+      expect(find.byType(AppDialog), findsOneWidget);
       expect(find.byType(CupertinoListTile), findsNWidgets(2));
       expect(find.text('Completed · 2026-10-07 12:34:56'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.byTooltip('Reveal output'));
       expect(controller.revealed, '/tmp/A very long completed video filename.mp4');
+      final refreshing = controller.refreshing = Completer<void>();
       await tester.tap(find.byTooltip('Refresh history'));
       expect(controller.refreshes, greaterThan(0));
+      await tester.pump();
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppDialog), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppDialog), findsOneWidget);
+      refreshing.complete();
+      controller.refreshing = null;
+      await tester.pumpAndSettle();
       controller.job.running = true;
       controller.jobRevision.value++;
       await tester.pump();
-      final retry = find.descendant(of: find.byTooltip('Load settings to retry').last, matching: find.byType(CupertinoButton));
-      expect(tester.widget<CupertinoButton>(retry).onPressed, isNull);
+      final retry = find.byWidgetPredicate((widget) => widget is IconButton && widget.tooltip == 'Load settings to retry').last;
+      expect(tester.widget<IconButton>(retry).onPressed, isNull);
       controller.job.running = false;
       controller.jobRevision.value++;
       await tester.pump();
@@ -696,7 +712,7 @@ void main() {
     }
   });
 
-  testWidgets('Cupertino download form fits both themes and narrow windows', (tester) async {
+  testWidgets('Download form fits both themes and narrow windows', (tester) async {
     addTearDown(tester.view.reset);
     tester.view.devicePixelRatio = 1;
     final controller = Get.put<PageDownloadController>(_Controller());
@@ -749,11 +765,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsOneWidget);
     expect(find.text('Capture'), findsOneWidget);
-    expect(find.byType(CupertinoPopupSurface), findsOneWidget);
+    expect(find.byType(AppDialog), findsOneWidget);
     expect(find.byType(CupertinoSlidingSegmentedControl<String>), findsOneWidget);
     expect(find.byType(CupertinoFormSection), findsOneWidget);
     final dialogBody = find.byWidgetPredicate((widget) => widget is ConstrainedBox && widget.constraints.maxWidth == 460);
-    expect(tester.getSize(dialogBody).height, lessThan(360));
+    expect(tester.getSize(dialogBody).height, lessThan(400));
     controller.tecUrl.text = 'https://example.com/watch';
     controller.tecFilename.text = 'My movie.mp4';
     await controller.openDialogDownload();
@@ -782,6 +798,12 @@ void main() {
     expect(find.text('[1] HLS'), findsOneWidget);
     expect(tester.widget<IconButton>(find.byWidgetPredicate((widget) => widget is IconButton && widget.tooltip == 'Download this media')).onPressed, isNotNull);
     expect(tester.widget<IconButton>(find.byWidgetPredicate((widget) => widget is IconButton && widget.tooltip == 'Unsupported stream')).onPressed, isNull);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(Dialog), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Close download dialog'));
     await tester.pumpAndSettle();

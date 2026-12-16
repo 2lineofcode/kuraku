@@ -255,14 +255,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('No'));
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(tab.history, ['Beta']);
     await tester.tap(find.byType(CupertinoTextField));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear all'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Yes'));
+    await tester.tap(find.text('Clear history'));
     await tester.pumpAndSettle();
     expect(tab.history, isEmpty);
     expect(tab.historySuggestions, isEmpty);

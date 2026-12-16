@@ -26,7 +26,12 @@ mixin DBUpdate {
     18: (name: 'Add library image albums', run: _v18ImageAlbums),
     19: (name: 'Add configurable search sites', run: _v19SearchSites),
     20: (name: 'Add R18 migration history', run: _v20R18Migration),
+    21: (name: 'Distinguish unavailable videos from manual deletions', run: _v21AutoHidden),
   };
+
+  static Future<void> _v21AutoHidden(Database db) async {
+    await db.execute('ALTER TABLE videos ADD COLUMN auto_hidden INTEGER NOT NULL DEFAULT 0 CHECK(auto_hidden IN (0, 1) AND auto_hidden <= is_deleted)');
+  }
 
   static Future<void> _v20R18Migration(Database db) async {
     await db.execute('''CREATE TABLE r18_migration (

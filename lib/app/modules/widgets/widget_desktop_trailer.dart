@@ -76,15 +76,19 @@ class _DesktopTrailerState extends State<DesktopTrailer> {
     width: 960,
     height: MediaQuery.sizeOf(context).height * .8,
     child: Column(children: [
-      Row(children: [
-        const SizedBox(width: 12),
-        Expanded(child: Text('${widget.video.videoCode ?? ''} ${widget.video.title ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis)),
-        AppIconButton(tooltip: 'Close'.tr, icon: const Icon(Icons.close), onPressed: () => Get.back()),
-      ]),
+      Padding(padding: const EdgeInsets.all(16), child: AppDialogHeader(
+        icon: Icons.play_circle_outline,
+        title: 'Trailer'.tr,
+        subtitle: '${widget.video.videoCode ?? ''} ${widget.video.title ?? ''}'.trim(),
+        subtitleMaxLines: 2,
+      )),
       Expanded(child: error != null ? Center(child: Text(error!)) : Stack(children: [
         Video(controller: controller, controls: MaterialDesktopVideoControls),
         if (loading) const Center(child: CircularProgressIndicator()),
       ])),
+      Padding(padding: const EdgeInsets.all(12), child: Align(alignment: Alignment.centerRight, child: AppButton(
+        variant: AppButtonVariant.outlined, label: 'Close'.tr, onPressed: () => Get.back(),
+      ))),
     ]),
   ));
 }

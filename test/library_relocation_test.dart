@@ -6,8 +6,12 @@ import 'package:get/get.dart';
 import 'package:kuraku/app/data/database/_init_db.dart';
 import 'package:kuraku/app/data/database/_update_db.dart';
 import 'package:kuraku/app/data/database/db_library.dart';
+import 'package:kuraku/app/data/database/db_playlist.dart';
 import 'package:kuraku/app/data/database/db_videos.dart';
+import 'package:kuraku/app/data/database/library_availability.dart';
+import 'package:kuraku/app/data/database/library_health_check.dart';
 import 'package:kuraku/app/data/database/library_reconciler.dart';
+import 'package:kuraku/app/data/database/library_recovery.dart';
 import 'package:kuraku/app/data/database/library_relocation.dart';
 import 'package:kuraku/app/data/models/library_entity.dart';
 import 'package:kuraku/app/data/models/videos_entity.dart';
@@ -15,6 +19,7 @@ import 'package:kuraku/app/modules/home/home_controller.dart';
 import 'package:kuraku/app/modules/home/home_panel/home_panel_library.dart';
 import 'package:kuraku/app/modules/home/page_search/page_search_tab.dart';
 import 'package:kuraku/app/utils/helper_file_picker.dart';
+import 'package:kuraku/app/utils/helper_opener.dart';
 import 'package:kuraku/app/utils/video_file_identity.dart';
 
 import 'sqlite_test_database.dart';
@@ -73,7 +78,7 @@ void main() {
       Videos(rootPath: library.rootFolder, videoPath: path, title: 'Imported'),
   ];
 
-  Future<LibraryScanResult> scan({List<Directory>? roots, Future<List<Videos>> Function(Library)? prepareVideos}) async {
+  Future<LibraryScanResult> scan({List<Directory>? roots, Future<List<Videos>> Function(Library)? prepareVideos, DateTime? now}) async {
     final snapshots = <Library>[];
     for (final root in roots ?? [internal, external]) {
       final current = await DBLibrary.getByRootFolder(root.path);
@@ -84,7 +89,7 @@ void main() {
       }
       snapshots.add(scanned);
     }
-    return LibraryReconciler.reconcile(snapshots, prepareVideos: prepareVideos ?? prepare);
+    return LibraryReconciler.reconcile(snapshots, prepareVideos: prepareVideos ?? prepare, now: now);
   }
 
   Future<void> seed(File file, {String id = 'original', bool fingerprint = true}) async {
@@ -238,6 +243,68 @@ void main() {
     expect((await db.query('video_file_identity')).single['video_id'], 'original');
   });
 
+  test('partial relocation preserves conflicts at their original paths', () async {
+    final first = video(internal, 'first.mp4');
+    final second = video(internal, 'second.mp4', marker: 2);
+    await seed(first);
+    final library = await relocationSource();
+    first.renameSync('${external.path}/first.mp4');
+    video(external, 'second.mp4', marker: 3);
+    final preview = await LibraryRelocation.preview(library, external.path);
+    expect(preview.partial, isTrue);
+    expect(preview.canApply, isTrue);
+    await preview.apply();
+    expect((await DBVideos.getByID('original')).rootPath, external.path);
+    expect(await DBVideos.getByVideoPath(second.path), isNotNull);
+    expect(await DBLibrary.getAll(), hasLength(2));
+  });
+
+  test('batch recovery validates the whole selection and retains original IDs', () async {
+    final first = video(internal, 'first.mp4');
+    await seed(first);
+    final second = video(internal, 'second.mp4', marker: 2);
+    await seed(second, id: 'second');
+    first.renameSync('${external.path}/one.mp4');
+    second.renameSync('${external.path}/two.mp4');
+    final result = await LibraryRecovery.search(folder: external.path);
+    expect(result.matches, hasLength(2));
+    video(external, 'two.mp4', marker: 3);
+    await expectLater(LibraryRecovery.reconnect(result.matches), throwsStateError);
+    expect((await DBVideos.getByID('original')).videoPath, first.path);
+    video(external, 'two.mp4', marker: 2);
+    await LibraryRecovery.reconnect((await LibraryRecovery.search(folder: external.path)).matches);
+    expect((await DBVideos.getByID('original')).videoPath, '${external.path}/one.mp4');
+    expect((await DBVideos.getByID('second')).viewCount, 9);
+    expect(await db.query('playlist_item'), hasLength(2));
+  });
+
+  test('replacing a file at the same path keeps the original fingerprint for recovery', () async {
+    final original = video(internal, 'original.mp4');
+    await seed(original);
+    final backup = original.renameSync('${folder.path}/backup.mp4');
+    video(internal, 'original.mp4', marker: 5);
+    await scan();
+    expect(await LibraryRecovery.replaced(original.path), isTrue);
+    final result = await LibraryRecovery.search(file: backup.path, video: await DBVideos.getByID('original'));
+    await LibraryRecovery.reconnect(result.matches);
+    expect((await DBVideos.getByID('original')).videoPath, backup.path);
+    expect(await LibraryRecovery.replaced(backup.path), isFalse);
+  });
+
+  test('identical destinations require review and manual mismatches are rejected', () async {
+    final first = video(internal, 'first.mp4');
+    await seed(first);
+    first.copySync('${external.path}/a.mp4');
+    first.renameSync('${external.path}/b.mp4');
+    final result = await LibraryRecovery.search(folder: external.path);
+    expect(result.matches, isEmpty);
+    expect(result.candidates[first.path], hasLength(2));
+    final wrong = video(external, 'other.mp4', marker: 4);
+    final manual = await LibraryRecovery.search(video: await DBVideos.getByID('original'), file: wrong.path);
+    expect(manual.matches, isEmpty);
+    expect(manual.candidates, isEmpty);
+  });
+
   test('relocation blocks changed content, tracked destinations and previews without matches', () async {
     final source = video(internal, 'a.mp4');
     await seed(source);
@@ -335,15 +402,22 @@ void main() {
     final before = (await db.query('videos')).single;
     final contents = source.readAsBytesSync();
     source.deleteSync();
-    for (var i = 0; i < 3; i++) {
-      expect((await scan()).missing, 1);
+    final start = DateTime.utc(2026);
+    for (final seconds in [0, 2, 4]) {
+      expect((await scan(now: start.add(Duration(seconds: seconds)))).missing, 1);
       expect((await db.query('videos')).single, before);
       expect(await db.query('playlist_item'), hasLength(1));
     }
+    expect((await scan(now: start.add(const Duration(seconds: 5)))).changed, isTrue);
+    expect(await DBVideos.getCount(), 0);
+    final hidden = (await db.query('videos')).single;
+    expect([hidden['is_deleted'], hidden['auto_hidden']], [1, 1]);
+    expect(await DBVideos.deleteAllDeleted(), 0);
     final destination = File('${external.path}/日本語 renamed .mp4')..writeAsBytesSync(contents);
     final result = await scan();
     expect([result.added, result.moved, result.missing], [0, 1, 0]);
     final saved = (await db.query('videos')).single;
+    expect([saved['is_deleted'], saved['auto_hidden']], [0, 0]);
     expect([saved['id'], saved['title'], saved['view_count'], saved['is_favorite']], ['original', 'Keep title', 9, 1]);
     expect([saved['video_path'], saved['root_path']], [destination.path, external.path]);
     expect(saved['created_at'], before['created_at']);
@@ -353,6 +427,136 @@ void main() {
     expect((await DBLibrary.getByRootFolder(external.path)).single.videos, [destination.path]);
     expect((await scan()).changed, isFalse);
     expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('returning to the same path resets the missing grace period and restores only automatic removals', () async {
+    final source = video(internal, 'a.mp4');
+    await seed(source);
+    final start = DateTime.utc(2026);
+    final away = source.renameSync('${folder.path}/away.mp4');
+    await scan(now: start);
+    away.renameSync(source.path);
+    await scan(now: start.add(const Duration(seconds: 2)));
+    source.renameSync(away.path);
+    await scan(now: start.add(const Duration(seconds: 6)));
+    expect(await DBVideos.getCount(), 1);
+    await scan(now: start.add(const Duration(seconds: 12)));
+    expect(await DBVideos.getCount(), 0);
+    away.renameSync(source.path);
+    expect((await scan()).changed, isTrue);
+    final restored = (await DBVideos.getAll()).single;
+    expect([restored.id, restored.isFavorite, restored.viewCount], ['original', 1, 9]);
+    expect((await db.query('playlist_item')).single['video_id'], 'original');
+    expect((await db.query('watch_session')).single['video_id'], 'original');
+    await DBVideos.delete(restored);
+    source.renameSync(away.path);
+    await scan(now: start.add(const Duration(seconds: 15)));
+    await scan(now: start.add(const Duration(seconds: 21)));
+    away.renameSync(source.path);
+    await scan();
+    expect(await DBVideos.getCount(), 0);
+    expect((await db.query('videos')).single['auto_hidden'], 0);
+  });
+
+  test('two matching copies cannot inherit the history of an automatically hidden video', () async {
+    final source = video(internal, 'a.mp4');
+    await seed(source);
+    final away = source.renameSync('${folder.path}/away.mp4');
+    final start = DateTime.utc(2026);
+    await scan(now: start);
+    await scan(now: start.add(const Duration(seconds: 6)));
+    away.copySync('${external.path}/one.mp4');
+    away.renameSync('${external.path}/two.mp4');
+    expect((await scan()).moved, 0);
+    final copies = await DBVideos.getAll();
+    expect(copies, hasLength(2));
+    expect(copies.every((copy) => copy.id != 'original' && copy.viewCount == 0 && copy.isFavorite == 0), isTrue);
+    expect((await db.query('watch_session')).single['video_id'], 'original');
+    final report = await LibraryHealthCheck.run();
+    expect(report.where((issue) => issue.path == source.path).single.status, LibraryHealthStatus.review);
+    final review = await LibraryRecovery.search();
+    expect(review.matches, isEmpty);
+    final choices = review.candidates[source.path]!;
+    expect(choices, hasLength(2));
+    await LibraryRecovery.reconnect([choices.first]);
+    final restored = await DBVideos.getByVideoPath(choices.first.path);
+    expect([restored?.id, restored?.viewCount, restored?.isFavorite], ['original', 9, 1]);
+    expect((await DBVideos.getByVideoPath(choices.last.path))!.viewCount, 0);
+    expect(await db.query('videos'), hasLength(2));
+  });
+
+  test('different bytes at a hidden path cannot inherit history or become playable as the old ID', () async {
+    final source = video(internal, 'a.mp4');
+    await seed(source);
+    final modified = source.lastModifiedSync();
+    source.deleteSync();
+    final start = DateTime.utc(2026);
+    await scan(now: start);
+    await scan(now: start.add(const Duration(seconds: 6)));
+    expect(await LibraryHealthCheck.run(), isEmpty);
+    video(internal, 'a.mp4', marker: 2).setLastModifiedSync(modified);
+    await scan();
+    expect(await DBVideos.getCount(), 0);
+    expect((await LibraryHealthCheck.run()).single.status, LibraryHealthStatus.review);
+    expect(await LibraryRecovery.replaced(source.path), isTrue);
+    expect((await DBVideos.getTrackedByID('original'))?.viewCount, 9);
+    expect(await DBLibrary.restoreOfflineSnapshot([internal.path]), isFalse);
+    expect(await DBVideos.getCount(), 0);
+  });
+
+  test('a reused hidden destination cannot merge two different watch histories', () async {
+    final source = video(internal, 'source.mp4');
+    await seed(source);
+    final destination = video(external, 'target.mp4', marker: 2);
+    await seed(destination, id: 'other');
+    destination.deleteSync();
+    final start = DateTime.utc(2026);
+    await scan(now: start);
+    await scan(now: start.add(const Duration(seconds: 6)));
+    source.renameSync(destination.path);
+    expect((await scan()).moved, 0);
+    expect(await db.query('videos'), hasLength(2));
+    expect((await db.query('watch_session')).map((row) => row['video_id']), unorderedEquals(['original', 'other']));
+  });
+
+  test('an offline drive remains searchable and in playlists without reviving deleted or missing videos', () async {
+    final root = Platform.isWindows ? r'Z:\KurakuOffline' : Platform.isMacOS ? '/Volumes/KurakuOffline/Movies' : '/mnt/KurakuOffline/Movies';
+    final library = Library(rootFolder: root, videos: ['$root/keep.mp4', '$root/deleted.mp4'], totalVideo: 2);
+    await DBLibrary.add(library);
+    for (final id in ['keep', 'deleted', 'missing']) {
+      await db.insert('videos', {'id': id, 'root_path': root, 'video_path': '$root/$id.mp4',
+        'video_code': 'TEST-001', 'is_favorite': 1, 'is_deleted': 1, 'auto_hidden': id == 'deleted' ? 0 : 1});
+    }
+    await db.execute("INSERT INTO playlist(id,name) VALUES ('p1','Keep')");
+    await db.execute("INSERT INTO playlist_item VALUES ('p1','keep','created')");
+    Get.put<HomeController>(_Home());
+    await HomePanelLibrary.runStartupReconcile();
+    expect(LibraryAvailability.offline('$root/keep.mp4'), isTrue);
+    expect(await DBVideos.getCount(), 1);
+    expect((await DBVideos.getByCode('TEST-001')).id, 'keep');
+    expect((await DBVideos.getAll(where: 'is_favorite = 1')).single.id, 'keep');
+    expect((await DBPlaylist.getPlaylist('p1')).single.id, 'keep');
+    expect((await DBVideos.getDeleted()).single.id, 'deleted');
+    await HomePanelLibrary.runStartupReconcile();
+    expect((await DBVideos.getAll()).single.id, 'keep');
+  });
+
+  test('disconnect and reconnect leave catalog records and history untouched', () async {
+    final source = video(internal, 'a.mp4');
+    await seed(source);
+    final library = await relocationSource();
+    Get.put<HomeController>(_Home());
+    final before = await db.query('videos');
+    final away = internal.renameSync('${internal.path}-offline');
+    await HomePanelLibrary.doRescanAllVideoFromLibrary([library], showSummaryToast: false);
+    expect(await DBVideos.getCount(), 1);
+    expect(await db.query('videos'), before);
+    expect((await DBLibrary.getByID(library.id!)).single.videos, [source.path]);
+    away.renameSync(internal.path);
+    await HomePanelLibrary.doRescanAllVideoFromLibrary([library], showSummaryToast: false);
+    expect(await db.query('videos'), before);
+    expect((await db.query('watch_session')).single['video_id'], 'original');
+    expect((await DBPlaylist.getPlaylist('p1')).single.id, 'original');
   });
 
   test('destination-first partial copy merges its usage after Finder removes the source', () async {
@@ -409,6 +613,55 @@ void main() {
     internal.createSync();
     expect((await scan()).moved, 1);
     expect((await db.query('videos')).single['id'], 'original');
+  });
+
+  test('playback reloads the tracked path when the old name has been reused', () async {
+    final original = video(internal, 'movie.mp4');
+    await seed(original);
+    final stale = await DBVideos.getByID('original');
+    final moved = original.renameSync('${external.path}/moved.mp4');
+    await scan();
+    video(internal, 'movie.mp4', marker: 2);
+    expect(await HelperOpener.ensureVideoAvailable(stale), isTrue);
+    expect(stale.videoPath, moved.path);
+    expect(stale.rootPath, external.path);
+  });
+
+  test('a deleted duplicate cannot absorb an active video during a rescan', () async {
+    final original = video(internal, 'old.mp4');
+    await seed(original);
+    await DBVideos.delete(await DBVideos.getByID('original'));
+    final copy = video(external, 'active.mp4');
+    await scan();
+    final active = await DBVideos.getByVideoPath(copy.path);
+    original.deleteSync();
+    final result = await scan();
+    expect(result.moved, 0);
+    expect(result.missing, 0);
+    expect((await DBVideos.getAll()).single.id, active!.id);
+    expect(await DBVideos.getAll(includeDeleted: true), hasLength(2));
+  });
+
+  test('a replacement at the old path cannot redefine the original during relocation', () async {
+    final original = video(internal, 'movie.mp4');
+    await seed(original);
+    final library = await relocationSource();
+    original.renameSync('${external.path}/movie.mp4');
+    video(internal, 'movie.mp4', marker: 7);
+    final preview = await LibraryRelocation.preview(library, external.path);
+    expect(preview.entries.single.status, RelocationStatus.matched);
+    video(external, 'movie.mp4', marker: 7);
+    expect((await LibraryRelocation.preview(library, external.path)).canApply, isFalse);
+  });
+
+  test('manual recovery refuses a stale batch with two destinations for one source', () async {
+    final original = video(internal, 'movie.mp4');
+    await seed(original);
+    original.copySync('${external.path}/first.mp4');
+    original.renameSync('${external.path}/second.mp4');
+    final choices = (await LibraryRecovery.search(folder: external.path)).candidates[original.path]!;
+    await expectLater(LibraryRecovery.reconnect(choices), throwsStateError);
+    expect((await DBVideos.getByID('original')).videoPath, original.path);
   });
 
   test('moving a soft-deleted video never restores it', () async {
@@ -496,6 +749,27 @@ void main() {
     expect((await scan()).added, 0);
     expect((await db.query('videos')).single['root_path'], internal.path);
     expect((await db.query('videos')).single['id'], 'original');
+  });
+
+  test('watcher confirms a deletion without a second event and restores on return', () async {
+    final source = video(internal, 'a.mp4');
+    await seed(source);
+    Get.put<HomeController>(_Home());
+    await HomePanelLibrary.startAutoRescanWatcher();
+    final away = source.renameSync('${folder.path}/away.mp4');
+    Future<void> waitForCount(int count) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 16));
+      while (DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        if (await DBVideos.getCount() == count && HomePanelLibrary.canStartFileDrag) return;
+      }
+      fail('Watcher did not reach $count active videos');
+    }
+    await waitForCount(0);
+    expect(await DBVideos.getDeleted(), isEmpty);
+    away.renameSync(source.path);
+    await waitForCount(1);
+    expect((await DBVideos.getAll()).single.id, 'original');
   });
 
   test('real filesystem watcher handles a Finder-style move without a manual rescan', () async {

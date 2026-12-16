@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/cupertino.dart' show OverlayVisibilityMode;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -47,9 +47,7 @@ class _PageDeletedItemsViewState extends State<PageDeletedItemsView> {
     final request = ++_request;
     setState(() { _loading = true; _error = ''; });
     try {
-      final videos = await DBVideos.getAll(
-        includeDeleted: true, where: 'is_deleted = 1', orderBy: 'updated_at DESC, id ASC',
-      );
+      final videos = await DBVideos.getDeleted();
       if (!mounted || request != _request) return;
       setState(() { _videos = videos; _loading = false; });
     } catch (e) {
@@ -76,10 +74,12 @@ class _PageDeletedItemsViewState extends State<PageDeletedItemsView> {
     final all = video == null;
     setState(() { _deleting = all ? '' : video.id; _error = ''; });
     try {
-      final confirmed = await showCupertinoDialog<bool>(
+      final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AppConfirmDialog(
-          title: Text((all ? 'Delete all deleted items?' : 'Delete permanently?').tr),
+          icon: Icons.delete_outline,
+          subtitle: 'Review what will be removed permanently.'.tr,
+          title: (all ? 'Delete all deleted items?' : 'Delete permanently?').tr,
           content: Text(all
             ? 'This permanently removes all @count deleted records, including items hidden by search, with their playlist entries and visual index. Files on disk and watch history are kept. Files still on disk can be imported again by a rescan.'.trParams({'count': '${_videos.length}'})
             : '${video.videoCode ?? video.title ?? video.videoPath ?? ''}\n\n${'This removes the record, playlist entries and visual index permanently. The file on disk and watch history are kept. Files still on disk can be imported again by a rescan.'.tr}'),

@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:ex_kit/ex.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:glassmorphism_ui/glassmorphism_ui.dart';
 import 'package:hugeicons/hugeicons.dart';
+import 'package:window_manager/window_manager.dart' show WindowManager;
 
 import '../../core/app_color.dart';
 import 'widget_controls.dart';
@@ -107,6 +109,13 @@ class MyLayout extends StatelessWidget {
     return AppBar(
       backgroundColor: isDangerMode == true ? Color(0xFF4C191A) : AppColor.appBar,
       surfaceTintColor: Colors.transparent,
+      flexibleSpace: kIsWeb || !Platform.isMacOS ? null : GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        excludeFromSemantics: true,
+        onPanStart: (_) => WindowManager.instance.getCurrent()?.startDragging(),
+        onDoubleTap: () => const MethodChannel('kuraku/window').invokeMethod<void>('titleBarDoubleClick'),
+        child: const SizedBox(width: double.infinity, height: kToolbarHeight),
+      ),
       title: appBarTitle,
       elevation: 0,
       centerTitle: false,

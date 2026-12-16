@@ -48,7 +48,7 @@ void main() {
       ));
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      final filterIcon = tester.widget<HugeIcon>(findHugeIcon(HugeIcons.strokeRoundedFilter));
+      final filterIcon = tester.widget<Icon>(find.byIcon(Icons.filter_list));
       expect(contrast(filterIcon.color!, AppColor.selected), greaterThanOrEqualTo(4.5));
       final chip = tester.widget<InputChip>(find.byType(InputChip));
       expect(contrast((chip.label as Text).style!.color!, chip.backgroundColor!), greaterThanOrEqualTo(4.5));

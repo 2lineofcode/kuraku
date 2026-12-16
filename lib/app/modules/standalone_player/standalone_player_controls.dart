@@ -15,6 +15,7 @@ import '../../core/app_color.dart';
 import '../../core/app_shortcut.dart';
 import '../../core/app_translations.dart';
 import '../../utils/helper_misc.dart';
+import '../widgets/player_menu.dart';
 import '../widgets/player_subtitles.dart';
 import '../widgets/widget_style.dart';
 import 'standalone_player_controller.dart';
@@ -408,13 +409,8 @@ class _StandalonePlayerControlsState extends State<StandalonePlayerControls> wit
           videoState: widget.videoState,
           pickSubtitle: widget.controller.pickSubtitle,
           selectSubtitle: widget.controller.selectSubtitle,
-          builder: (items, onSelected) => _buildPlayerMenu(
-            tooltip: 'Subtitles'.tr,
-            width: 240,
-            child: const Icon(CupertinoIcons.captions_bubble, color: Colors.white, size: 16),
-            items: items,
-            onSelected: onSelected,
-          ),
+          onOpen: () { _isMenuOpen = true; _cancelHideTimer(); },
+          onClose: () { _isMenuOpen = false; _showControls(); },
         ),
         _buildControlIcon(icon: CupertinoIcons.xmark, size: 16, tooltip: 'Back (Q)'.tr, onTap: _leavePlayer),
       ]), padding: const EdgeInsets.all(4));
@@ -726,71 +722,27 @@ class _StandalonePlayerControlsState extends State<StandalonePlayerControls> wit
   Widget _buildChapterMenu() {
     final chapters = widget.controller.chapters.toList();
     final active = widget.controller.currentChapterIndex;
-    return _buildPlayerMenu(
+    return PlayerMenu(
       tooltip: 'Chapters'.tr,
       width: 280,
+      onOpen: () { _isMenuOpen = true; _cancelHideTimer(); },
+      onClose: () { _isMenuOpen = false; _showControls(); },
       child: const Icon(CupertinoIcons.book, color: Colors.white, size: 18),
       items: [
-        ('${'Previous chapter'.tr} (Shift + 1)', false),
-        ('${'Next chapter'.tr} (Shift + 2)', false),
+        PlayerMenuItem('${'Previous chapter'.tr} (Shift + 1)', icon: CupertinoIcons.chevron_left,
+          autofocus: active < 0, onPressed: widget.controller.previousChapter),
+        PlayerMenuItem('${'Next chapter'.tr} (Shift + 2)', icon: CupertinoIcons.chevron_right,
+          onPressed: widget.controller.nextChapter),
+        PlayerMenu.divider,
         for (var i = 0; i < chapters.length; i++)
-          ('${_formatDuration(chapters[i].start)}  ${chapters[i].title.trim().isEmpty ? 'Chapter @{number}'.trNamed({'number': '${i + 1}'}) : chapters[i].title}', i == active),
+          PlayerMenuItem(
+            '${_formatDuration(chapters[i].start)}  ${chapters[i].title.trim().isEmpty ? 'Chapter @{number}'.trNamed({'number': '${i + 1}'}) : chapters[i].title}',
+            selected: i == active,
+            onPressed: () => widget.controller.seekChapter(i),
+          ),
       ],
-      onSelected: (index) async {
-        if (index == 0) { await widget.controller.previousChapter(); }
-        else if (index == 1) { await widget.controller.nextChapter(); }
-        else { await widget.controller.seekChapter(index - 2); }
-      },
     );
   }
-
-  Widget _buildPlayerMenu({
-    required String tooltip,
-    double width = 180,
-    required Widget child,
-    required List<(String, bool)> items,
-    required Future<void> Function(int) onSelected,
-  }) => MenuAnchor(
-    onOpen: () { _isMenuOpen = true; _cancelHideTimer(); },
-    onClose: () { _isMenuOpen = false; _showControls(); },
-    style: const MenuStyle(
-      backgroundColor: WidgetStatePropertyAll(Colors.transparent),
-      surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
-      shadowColor: WidgetStatePropertyAll(Colors.transparent),
-      padding: WidgetStatePropertyAll(EdgeInsets.zero),
-    ),
-    builder: (context, menu, _) => Tooltip(
-      message: tooltip,
-      child: CupertinoButton(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        minimumSize: const Size(32, 32),
-        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-        child: child,
-      ),
-    ),
-    menuChildren: [Builder(builder: (context) => _glassPanel(
-      CallbackShortcuts(
-        bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => MenuController.maybeOf(context)?.close()},
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: width, maxHeight: math.max(100, MediaQuery.sizeOf(context).height - 100)),
-          child: SingleChildScrollView(primary: false, child: SizedBox(width: width, child: Column(mainAxisSize: MainAxisSize.min, children: [
-        for (var index = 0; index < items.length; index++) CupertinoButton(
-          autofocus: index == 0,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          minimumSize: const Size(32, 32),
-          onPressed: () async {
-            MenuController.maybeOf(context)?.close();
-            await onSelected(index);
-            if (mounted) _showControls();
-          },
-          child: Row(children: [
-            SizedBox(width: 20, child: items[index].$2 ? const Icon(CupertinoIcons.check_mark, color: Colors.white, size: 14) : null),
-            Expanded(child: Text(items[index].$1, style: const TextStyle(color: Colors.white, fontSize: 12))),
-          ]),
-        ),
-      ]))))), padding: const EdgeInsets.all(4),
-    ))],
-  );
 
   Widget _buildVolumeCluster(double volumeValue) {
     final icon = volumeValue == 0
@@ -873,15 +825,22 @@ class _StandalonePlayerControlsState extends State<StandalonePlayerControls> wit
 
   Widget _buildSpeedMenu(double currentSpeed) {
     const speeds = <double>[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
-    return _buildPlayerMenu(
+    return PlayerMenu(
       tooltip: 'Playback speed'.tr,
+      width: 120,
+      onOpen: () { _isMenuOpen = true; _cancelHideTimer(); },
+      onClose: () { _isMenuOpen = false; _showControls(); },
       child: Text('${currentSpeed.toStringAsFixed(2)}×', style: const TextStyle(color: Colors.white, fontSize: 12)),
-      items: [for (final speed in speeds) ('${speed.toStringAsFixed(2)}×', speed == currentSpeed)],
-      onSelected: (index) async {
-        await widget.controller.setPlaybackRate(speeds[index]);
-        if (!mounted) return;
-        _showInfo('Speed: @{toStringAsFixed}x'.trNamed({'toStringAsFixed': '${speeds[index].toStringAsFixed(2)}'}));
-      },
+      items: [
+        for (final speed in speeds)
+          PlayerMenuItem('${speed.toStringAsFixed(2)}×', selected: speed == currentSpeed,
+            autofocus: speed == speeds.first && !speeds.contains(currentSpeed), onPressed: () async {
+            await widget.controller.setPlaybackRate(speed);
+            if (!mounted) return;
+            _showInfo('Speed: @{toStringAsFixed}x'.trNamed({'toStringAsFixed': speed.toStringAsFixed(2)}));
+            _showControls();
+          }),
+      ],
     );
   }
 

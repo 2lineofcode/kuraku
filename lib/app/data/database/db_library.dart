@@ -47,6 +47,7 @@ mixin DBLibrary {
     List<Videos> additions = const [], List<Map<String, String>> moves = const [],
     Map<String, FileIdentity> identities = const {},
     Map<String, String> pathRoots = const {},
+    List<Videos> hide = const [],
     DatabaseExecutor? executor,
   }) async {
     final copies = snapshots.map((library) => Library.fromJson(library.toJson())..id = library.id).toList();
@@ -60,6 +61,10 @@ mixin DBLibrary {
       }
       final moved = await DBVideos.moveVideoPaths(moves, executor: txn);
       await DBVideos.addBulk(additions, executor: txn);
+      for (final video in hide) {
+        await txn.update('videos', {'is_deleted': 1, 'auto_hidden': 1},
+          where: 'id = ? AND video_path = ? AND is_deleted = 0', whereArgs: [video.id, video.videoPath]);
+      }
       for (final entry in identities.entries) {
         final identity = entry.value;
         await txn.rawInsert('''
@@ -68,10 +73,11 @@ mixin DBLibrary {
           ON CONFLICT(video_id) DO UPDATE SET
             filesize = excluded.filesize, modified_at = excluded.modified_at, fingerprint = excluded.fingerprint
         ''', [identity.size, identity.modifiedAt, identity.fingerprint, entry.key]);
-        await txn.update('videos', {
-          'filesize': identity.size,
-          if (pathRoots.containsKey(entry.key)) 'root_path': pathRoots[entry.key],
-        }, where: 'video_path = ?', whereArgs: [entry.key]);
+        await txn.rawUpdate('''
+          UPDATE videos SET filesize = ?, root_path = COALESCE(?, root_path),
+            is_deleted = CASE WHEN auto_hidden = 1 THEN 0 ELSE is_deleted END, auto_hidden = 0
+          WHERE video_path = ?
+        ''', [identity.size, pathRoots[entry.key], entry.key]);
       }
       return moved;
     }
@@ -82,6 +88,23 @@ mixin DBLibrary {
       snapshots[i].updatedAt = copies[i].updatedAt;
     }
     return moved;
+  }
+
+  // Older scans hid the entire drive. Only restore paths present in its last successful snapshot.
+  static Future<bool> restoreOfflineSnapshot(Iterable<String> roots) async {
+    if (roots.isEmpty) return false;
+    return _db.transaction((txn) async {
+      var count = 0;
+      for (final root in roots) {
+        count += await txn.rawUpdate('''
+          UPDATE videos SET is_deleted = 0, auto_hidden = 0
+          WHERE root_path = ? AND auto_hidden = 1 AND video_path IN (
+            SELECT file.value FROM library, json_each(library.videos) AS file WHERE library.root_folder = ?
+          )
+        ''', [root, root]);
+      }
+      return count > 0;
+    });
   }
 
   static Future<void> delete(Library library) async {

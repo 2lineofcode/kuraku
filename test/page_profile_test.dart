@@ -17,6 +17,7 @@ import 'package:kuraku/app/modules/home/home_view.dart';
 import 'package:kuraku/app/modules/home/page_profile/page_profile_controller.dart';
 import 'package:kuraku/app/modules/home/page_profile/page_profile_view.dart';
 import 'package:kuraku/app/modules/widgets/widget_style.dart';
+import 'package:kuraku/app/modules/widgets/widget_surfaces.dart';
 import 'package:sqflite/sqflite.dart';
 
 class _Preferences implements GetSecureStorage {
@@ -100,12 +101,12 @@ void main() {
     await tester.tap(find.text('PA'));
     await tester.pumpAndSettle();
     expect(home.currentMenuSelected.value, kMenuProfile);
-    expect(find.byType(CupertinoAlertDialog), findsNothing);
+    expect(find.byType(AppDialog), findsNothing);
     expect(find.text('10h 28m'), findsOneWidget);
     expect(find.text('49 times'), findsOneWidget);
     await tester.tap(find.text('Edit profile'));
     await tester.pumpAndSettle();
-    expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+    expect(find.byType(AppDialog), findsOneWidget);
     await tester.enterText(find.byType(CupertinoTextField), '   ');
     await tester.tap(find.text('Save changes'));
     await tester.pumpAndSettle();
@@ -115,7 +116,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(home.profile.value.name, 'PA');
-    expect(find.byType(CupertinoAlertDialog), findsNothing);
+    expect(find.byType(AppDialog), findsNothing);
     expect(controller.isEditing.value, isFalse);
     await tester.tap(find.text('Edit profile'));
     await tester.pumpAndSettle();
@@ -131,15 +132,15 @@ void main() {
     await tester.pump();
     await controller.saveName();
     expect(database.writes, hasLength(1));
-    expect(tester.widget<CupertinoDialogAction>(find.widgetWithText(CupertinoDialogAction, 'Cancel')).onPressed, isNull);
-    await Navigator.of(tester.element(find.byType(CupertinoAlertDialog))).maybePop();
+    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Cancel')).onPressed, isNull);
+    await Navigator.of(tester.element(find.byType(AppDialog))).maybePop();
     await tester.pump();
-    expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+    expect(find.byType(AppDialog), findsOneWidget);
     database.pending!.complete();
     await tester.pumpAndSettle();
     expect(find.text('New name'), findsNWidgets(2));
     expect(find.text('Profile saved'), findsOneWidget);
-    expect(find.byType(CupertinoAlertDialog), findsNothing);
+    expect(find.byType(AppDialog), findsNothing);
     expect(home.profile.value.totalWatchDuration, 37680);
     expect(database.writes.single.keys, unorderedEquals(['name', 'updated_at']));
     expect(database.writes.single['name'], 'New name');

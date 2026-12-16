@@ -31,10 +31,12 @@ class _ChatApi extends ChatService {
   _ChatApi({String apiKey = 'test-key', super.knowledge}) : super(apiKey: apiKey);
   int translations = 0;
   bool translationFails = false;
+  Completer<void>? translationWait;
   @override
   Future<String> translateTitle(String title, CancelToken token) async {
     translations++;
     if (translationFails) throw const ChatException('Translation unavailable.');
+    await translationWait?.future;
     return 'Berjalan di tengah hujan';
   }
   Completer<void>? wait;
@@ -134,7 +136,7 @@ void main() {
     await tester.pumpAndSettle();
     await shortcut(LogicalKeyboardKey.keyW);
     expect(controller.chats, hasLength(1));
-    await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Close'));
     await tester.pumpAndSettle();
     tester.view.physicalSize = const Size(400, 800);
     await tester.pumpAndSettle();
@@ -350,8 +352,17 @@ void main() {
     expect(find.text('Indonesian translation'), findsOneWidget);
     expect(find.text('Translation unavailable.'), findsOneWidget);
     api.translationFails = false;
+    final pending = api.translationWait = Completer<void>();
     await tester.tap(find.text('Retry translation'));
+    await tester.pump();
+    expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
+    expect(find.text('Indonesian translation'), findsNothing);
+    pending.complete();
+    await tester.pumpAndSettle();
+    await tapAction(0, 9);
     expect(find.text('Berjalan di tengah hujan'), findsOneWidget);
     expect(api.translations, 2);
     await tester.tap(find.text('Close'));
@@ -966,7 +977,7 @@ void main() {
     expect(tester.getCenter(find.byTooltip('Delete chat')).dx, lessThan(tester.getCenter(find.byTooltip('New chat')).dx));
     await tester.tap(find.byTooltip('Delete chat'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Delete'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Delete'));
     await tester.pumpAndSettle();
     expect(controller.chats.contains(first), isFalse);
     expect(controller.messages, isEmpty);

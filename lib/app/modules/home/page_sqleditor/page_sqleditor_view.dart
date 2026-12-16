@@ -196,7 +196,9 @@ class PageSqleditorTabView extends StatelessWidget {
   Future<bool> _confirmWrite(BuildContext context, String sql, String source, String parameters) async {
     if (!context.mounted) return false;
     return await showDialog<bool>(context: context, builder: (context) => AppDialog(
-      title: Text('Confirm database change'.tr, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      icon: Icons.storage_outlined,
+      subtitle: 'Review the write operation before applying.'.tr,
+      title: 'Confirm database change'.tr,
       content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Source: @{source}'.trNamed({'source': '$source'}), style: const TextStyle(fontSize: 12)),
@@ -209,20 +211,23 @@ class PageSqleditorTabView extends StatelessWidget {
         ],
       ))),
       actions: [
-        AppButton(onPressed: () => Navigator.pop(context, false), child: Text('Cancel'.tr)),
-        AppButton(variant: AppButtonVariant.filled, onPressed: () => Navigator.pop(context, true), child: Text('Apply changes'.tr)),
+        AppButton(variant: AppButtonVariant.outlined, onPressed: () => Navigator.pop(context, false), child: Text('Cancel'.tr)),
+        AppButton(variant: AppButtonVariant.outlined, onPressed: () => Navigator.pop(context, true), child: Text('Apply changes'.tr)),
       ],
     )) ?? false;
   }
 
   Future<void> _showParameters(BuildContext context) => showDialog<void>(context: context, builder: (context) => AppDialog(
-    title: Text('Query parameters'.tr, style: TextStyle(fontSize: 14)),
-    content: SizedBox(width: 400, child: AppTextField(
+    maxWidth: AppDialog.compactWidth,
+    icon: Icons.tune,
+    subtitle: 'Set values for parameters in the current query.'.tr,
+    title: 'Query parameters'.tr,
+    content: AppTextField(
       controller: controller.parameters, minLines: 3, maxLines: 6,
       style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
       decoration: InputDecoration(border: OutlineInputBorder(), helperText: 'Named: {"value": "example"} · Positional: [1, "text"]'.tr, helperMaxLines: 2),
-    )),
-    actions: [AppButton(onPressed: () => Navigator.pop(context), child: Text('Done'.tr))],
+    ),
+    actions: [AppButton(variant: AppButtonVariant.outlined, onPressed: () => Navigator.pop(context), child: Text('Done'.tr))],
   ));
 
   Widget _results() => Obx(() {
@@ -349,26 +354,25 @@ class PageSqleditorTabView extends StatelessWidget {
     final currentSql = loadedSql ?? (selection.isValid && !selection.isCollapsed ? selection.textInside(controller.input.text) : controller.input.text);
     var name = '';
     final sql = await showDialog<String>(context: context, builder: (context) => StatefulBuilder(
-      builder: (context, setState) => AppDialog(
+      builder: (context, setState) => PopScope(canPop: !busy, child: AppDialog(
         insetPadding: const EdgeInsets.all(16),
         titlePadding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
         contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
         actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-        title: Row(children: [
-          const HugeIcon(icon: HugeIcons.strokeRoundedSourceCode, size: AppStyle.iconSize),
-          const SizedBox(width: 8),
-          Expanded(child: Text('SQL snippets'.tr, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-          PopupMenuButton<String>(
-            popUpAnimationStyle: AnimationStyle.noAnimation,
-            tooltip: 'Snippet source'.tr, enabled: !busy && !controller.running.value && !controller.generating.value,
-            onSelected: (value) { if (value != source) { nextSource = value; Navigator.pop(context); } },
-            itemBuilder: (_) => [for (final item in controller.sources.keys)
-              PopupMenuItem(value: item, child: Text('@{item} · @{length} saved'.trNamed({'item': '$item', 'length': '${controller.snippetsFor(item).length}'}), style: const TextStyle(fontSize: 12)))],
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(source, style: TextStyle(fontSize: 11, color: AppColor.muted)),
-              const HugeIcon(icon: HugeIcons.strokeRoundedArrowDown01, size: AppStyle.iconSize),
-            ])),
-        ]),
+        icon: Icons.code,
+        subtitle: 'Add a template or saved query to the editor.'.tr,
+        title: 'SQL snippets'.tr,
+        trailing: PopupMenuButton<String>(
+          popUpAnimationStyle: AnimationStyle.noAnimation,
+          tooltip: 'Snippet source'.tr, enabled: !busy && !controller.running.value && !controller.generating.value,
+          onSelected: (value) { if (value != source) { nextSource = value; Navigator.pop(context); } },
+          itemBuilder: (_) => [for (final item in controller.sources.keys)
+            PopupMenuItem(value: item, child: Text('@{item} · @{length} saved'.trNamed({'item': '$item', 'length': '${controller.snippetsFor(item).length}'}), style: const TextStyle(fontSize: 12)))],
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(source, style: TextStyle(fontSize: 11, color: AppColor.muted)),
+            const HugeIcon(icon: HugeIcons.strokeRoundedArrowDown01, size: AppStyle.iconSize),
+          ]),
+        ),
         content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -525,12 +529,12 @@ class PageSqleditorTabView extends StatelessWidget {
           ],
         ))),
         actions: [
-          AppButton(onPressed: () => Navigator.pop(context), child: Text('Cancel'.tr, style: TextStyle(fontSize: 12))),
-          AppButton(variant: AppButtonVariant.filled, style: FilledButton.styleFrom(minimumSize: const Size(0, 30), visualDensity: VisualDensity.compact,
+          AppButton(variant: AppButtonVariant.outlined, onPressed: busy ? null : () => Navigator.pop(context), child: Text('Cancel'.tr, style: TextStyle(fontSize: 12))),
+          AppButton(variant: AppButtonVariant.outlined, style: OutlinedButton.styleFrom(minimumSize: const Size(0, 30), visualDensity: VisualDensity.compact,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))), onPressed: busy || (saved && selected == null) ? null : () => Navigator.pop(context, saved ? controller.snippetsFor(source)[selected] : controller.buildSnippet(action, table)),
             child: Text(saved ? 'Load snippet'.tr : 'Add to editor'.tr, style: const TextStyle(fontSize: 12))),
         ],
-      ),
+      )),
     ));
     if (nextSource != null && context.mounted) {
       controller.selectSource(nextSource!);
@@ -541,8 +545,10 @@ class PageSqleditorTabView extends StatelessWidget {
   }
 
   Future<void> _showAi(BuildContext context) {
-    return showDialog<void>(context: context, builder: (context) => AppDialog(
-      title: Text('Generate SQL with AI'.tr, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+    return showDialog<void>(context: context, builder: (context) => Obx(() => PopScope(canPop: !controller.generating.value, child: AppDialog(
+      icon: Icons.auto_awesome,
+      subtitle: 'Describe the query you want to generate.'.tr,
+      title: 'Generate SQL with AI'.tr,
       content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -584,15 +590,15 @@ class PageSqleditorTabView extends StatelessWidget {
         ],
       ))),
       actions: [
-        AppButton(onPressed: () => Navigator.pop(context), child: Text('Close'.tr, style: TextStyle(fontSize: 12))),
-        Obx(() => AppButton(onPressed: controller.generating.value || controller.aiSql.value.isEmpty ? null : () {
+        AppButton(variant: AppButtonVariant.outlined, onPressed: controller.generating.value ? null : () => Navigator.pop(context), child: Text('Close'.tr, style: TextStyle(fontSize: 12))),
+        Obx(() => AppButton(variant: AppButtonVariant.outlined, onPressed: controller.generating.value || controller.aiSql.value.isEmpty ? null : () {
           Navigator.pop(context);
           controller.insertGeneratedSql();
         }, child: Text('Insert SQL'.tr, style: TextStyle(fontSize: 12)))),
-        Obx(() => AppButton(variant: AppButtonVariant.filled, onPressed: controller.generating.value ? controller.stopGeneration : controller.generateSql,
+        Obx(() => AppButton(variant: AppButtonVariant.outlined, onPressed: controller.generating.value ? controller.stopGeneration : controller.generateSql,
           child: Text(controller.generating.value ? 'Stop'.tr : controller.aiError.value.isEmpty ? 'Generate'.tr : 'Retry'.tr, style: const TextStyle(fontSize: 12)))),
       ],
-    )).whenComplete(controller.stopGeneration);
+    )))).whenComplete(controller.stopGeneration);
   }
 
 }

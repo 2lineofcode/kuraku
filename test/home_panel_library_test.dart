@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:kuraku/app/core/app_translations.dart';
 import 'package:kuraku/app/data/database/_init_db.dart';
+import 'package:kuraku/app/data/database/library_availability.dart';
+import 'package:kuraku/app/data/database/library_health_check.dart';
 import 'package:kuraku/app/modules/home/home_panel/home_panel_library.dart';
 import 'package:kuraku/app/modules/home/home_panel/home_panel_library_relocation.dart';
 import 'package:kuraku/app/modules/img_viewer/img_viewer_controller.dart';
@@ -31,7 +33,12 @@ class _Database implements Database {
   Future<List<Map<String, Object?>>> query(String table, {bool? distinct, List<String>? columns, String? where, List<Object?>? whereArgs, String? groupBy, String? having, String? orderBy, int? limit, int? offset}) async => libraries;
 
   @override
-  Future<List<Map<String, Object?>>> rawQuery(String sql, [List<Object?>? arguments]) async => [{'total': 123456789}];
+  Future<List<Map<String, Object?>>> rawQuery(String sql, [List<Object?>? arguments]) async {
+    expect(sql, contains('WHERE is_deleted = 0 GROUP BY root_path'));
+    return [for (final row in libraries) {
+      'root_path': row['root_folder'], 'total': row['active'] ?? row['total_video'] ?? 0,
+    }];
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -88,7 +95,7 @@ void main() {
     database.libraries = [{'id': 'album', 'alias': 'My album', 'root_folder': directory.path,
       'total_video': 0, 'images': jsonEncode([image.path])}];
     await pump(tester, narrow: true);
-    expect(find.byTooltip('Edit album'), findsOneWidget);
+    expect(find.byTooltip('Folder actions'), findsOneWidget);
     expect(find.text('Unavailable'), findsNothing);
     expect(find.byTooltip(directory.path), findsNothing);
     expect(find.text('1'), findsNothing);
@@ -109,32 +116,66 @@ void main() {
     expect(find.byType(ImgViewerView), findsNothing);
   });
 
-  testWidgets('image album rows show only the title and actions even when offline', (tester) async {
+  testWidgets('offline albums retain edit and locate actions', (tester) async {
     database.libraries = [{'id': 'album', 'alias': 'Offline album', 'root_folder': '/missing/album',
       'total_video': 0, 'images': jsonEncode(['/missing/album/cover.png'])}];
+    LibraryAvailability.roots['/missing/album'] = LibraryHealthStatus.offlineDrive;
+    addTearDown(LibraryAvailability.reset);
     await pump(tester, narrow: true);
     expect(find.text('Offline album'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
     expect(find.text('Unavailable'), findsNothing);
     expect(find.text('1'), findsNothing);
     expect(find.byTooltip('/missing/album'), findsNothing);
-    expect(find.byTooltip('Edit album'), findsOneWidget);
+    await tester.tap(find.byTooltip('Folder actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit album'), findsOneWidget);
+    expect(find.text('Locate folder'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('empty library has an add action and disables maintenance', (tester) async {
+  testWidgets('empty library has a single add action', (tester) async {
     await pump(tester);
-    expect(find.text('No Data'), findsOneWidget);
-    expect(find.byTooltip('Add New Library'), findsOneWidget);
-    expect(tester.widget<AppIconButton>(find.byWidgetPredicate((widget) => widget is AppIconButton && widget.tooltip == 'Library Health Check')).onPressed, isNull);
-    for (final tooltip in ['Rescan All Folders', 'Repair Metadata from R18']) {
-      expect(tester.widget<AppIconButton>(find.byWidgetPredicate((widget) => widget is AppIconButton && widget.tooltip == tooltip)).onPressed, isNull);
-    }
-    await tester.tap(find.byTooltip('Add New Library'));
+    expect(find.text('Add a folder to keep your library in sync automatically.'), findsOneWidget);
+    expect(find.byTooltip('Advanced'), findsNothing);
+    expect(find.byTooltip('Rescan All Folders'), findsNothing);
+    await tester.tap(find.text('Add folder'));
     await tester.pumpAndSettle();
     expect(Overlayment.count, 0);
     expect(find.byType(AppTextField), findsNWidgets(2));
+    expect(tester.getSize(find.byType(AppDialogHeader)).width, lessThan(280));
+    final subtitle = tester.getTopLeft(find.text('Set the library name and folder.'));
+    final title = tester.getBottomLeft(find.text('ⵌ New'));
+    expect(subtitle.dy - title.dy, closeTo(3, .01));
+    expect(subtitle.dx, title.dx);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('offline collections keep their video count and reconnect updates the open panel', (tester) async {
+    const root = '/Volumes/Data/data';
+    database.libraries = [{'id': 'one', 'alias': 'HDD', 'root_folder': root, 'total_video': 549, 'active': 549}];
+    LibraryAvailability.roots[root] = LibraryHealthStatus.offlineDrive;
+    addTearDown(LibraryAvailability.reset);
+    await pump(tester, narrow: true);
+    expect(find.text('Offline'), findsOneWidget);
+    expect(find.byTooltip('Drive offline'), findsOneWidget);
+    expect(find.text('549'), findsOneWidget);
+    expect(find.text('Total Video: 549'), findsOneWidget);
+    LibraryAvailability.roots[root] = LibraryHealthStatus.missingFolder;
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Folder not found'), findsOneWidget);
+    LibraryAvailability.reset();
+    database.libraries.first['active'] = 548;
+    HomePanelLibrary.libraryRevision.value++;
+    await tester.pumpAndSettle();
+    expect(find.text('Offline'), findsNothing);
+    expect(find.text('548'), findsOneWidget);
+    expect(find.text('Total Video: 548'), findsOneWidget);
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
   });
@@ -182,23 +223,24 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('maintenance actions ask for confirmation and No cancels without running', (tester) async {
+  testWidgets('advanced actions stay out of the way and repair requires confirmation', (tester) async {
     database.libraries = [{'id': 'one', 'alias': 'Movies', 'root_folder': '/movies', 'total_video': 1}];
-    for (final action in ['Rescan All Folders', 'Repair Metadata from R18']) {
-      await pump(tester);
-      await tester.tap(find.byTooltip(action));
-      await tester.pumpAndSettle();
-      expect(find.byType(AppConfirmDialog), findsOneWidget);
-      expect(find.text(action), findsOneWidget);
-      expect(find.text('Yes'), findsOneWidget);
-      expect(find.text('No'), findsOneWidget);
-      expect(Overlayment.count, 0);
-      await tester.tap(find.text('No'));
-      await tester.pumpAndSettle();
-      expect(find.byType(AppConfirmDialog), findsNothing);
-      expect(Overlayment.count, 0);
-      expect(tester.takeException(), isNull);
-    }
+    await pump(tester);
+    expect(find.byTooltip('Rescan All Folders'), findsOneWidget);
+    expect(find.text('Repair Metadata from R18'), findsNothing);
+    await tester.tap(find.byTooltip('Advanced'));
+    await tester.pumpAndSettle();
+    expect(find.text('Library Issues'), findsOneWidget);
+    await tester.tap(find.text('Repair Metadata from R18'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppConfirmDialog), findsOneWidget);
+    expect(find.text('Use the R18 catalog to repair metadata for videos in your library.'), findsOneWidget);
+    expect(find.text('Repair'), findsOneWidget);
+    expect(Overlayment.count, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppConfirmDialog), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('editing a library exposes relocation with Apply disabled until a preview exists', (tester) async {

@@ -29,14 +29,15 @@ class _SearchSitesDialogState extends State<SearchSitesDialog> {
     if (editing) return SearchSiteEditor(site: selected, onDone: () => setState(() => editing = false));
     return AppDialog(
       maxWidth: 480,
-      backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xff282828) : const Color(0xfff3f3f3),
       titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
       actionsPadding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-      title: Text('Search sites'.tr, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      icon: Icons.language,
+      subtitle: 'Manage where KuraKu searches for video codes.'.tr,
+      title: 'Search sites'.tr,
       content: SizedBox(width: 480, child: DecoratedBox(
         decoration: BoxDecoration(
-          color: Theme.of(context).brightness == Brightness.dark ? const Color(0xff202020) : Colors.white,
+          color: AppColor.body,
           border: Border.all(color: AppColor.border, width: .5),
           borderRadius: BorderRadius.circular(7),
         ),
@@ -77,8 +78,7 @@ class _SearchSitesDialogState extends State<SearchSitesDialog> {
         AppButton(variant: AppButtonVariant.outlined, height: 28,
           onPressed: () => edit(null), icon: const Icon(CupertinoIcons.add, size: 13), child: Text('Add site'.tr)),
         const Spacer(),
-        Tooltip(message: 'Close'.tr, child: AppButton(variant: AppButtonVariant.filled, height: 28, width: 70,
-          backgroundColor: CupertinoColors.activeBlue.resolveFrom(context), labelColor: CupertinoColors.white,
+        Tooltip(message: 'Close'.tr, child: AppButton(variant: AppButtonVariant.outlined, height: 28, width: 70,
           onPressed: () => Navigator.pop(context), child: Text('Done'.tr))),
       ]))],
     );
@@ -169,12 +169,12 @@ class _SearchSiteEditorState extends State<SearchSiteEditor> {
     canPop: !busy,
     child: AppDialog(
       maxWidth: 480,
-      backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xff282828) : const Color(0xfff3f3f3),
       titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
       actionsPadding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-      title: Text(widget.site?.name ?? 'Add site'.tr, maxLines: 1, overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      icon: Icons.link,
+      subtitle: 'Set the search and download URLs for this site.'.tr,
+      title: widget.site?.name ?? 'Add site'.tr,
       content: SizedBox(width: 480, child: Column(
         mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (widget.site == null) formRow('Name'.tr,
@@ -211,7 +211,7 @@ class _SearchSiteEditorState extends State<SearchSiteEditor> {
             AppButton(variant: AppButtonVariant.outlined, height: 28,
               onPressed: busy ? null : () => setState(() => deleting = false), child: Text('Cancel'.tr)),
             const SizedBox(width: 8),
-            AppButton(variant: AppButtonVariant.filled, height: 28, backgroundColor: CupertinoColors.systemRed.resolveFrom(context), labelColor: CupertinoColors.white,
+            AppButton(variant: AppButtonVariant.outlined, height: 28, labelColor: Theme.of(context).colorScheme.error,
               onPressed: busy ? null : remove, child: Text('Delete'.tr)),
           ] else ...[
             if (widget.site != null && !widget.site!.isDefault) AppIconButton(tooltip: 'Delete site'.tr,
@@ -221,8 +221,7 @@ class _SearchSiteEditorState extends State<SearchSiteEditor> {
             AppButton(variant: AppButtonVariant.outlined, height: 28, width: 70,
               onPressed: busy ? null : widget.onDone, child: Text('Cancel'.tr)),
             const SizedBox(width: 8),
-            AppButton(variant: AppButtonVariant.filled, height: 28, width: 70,
-              backgroundColor: CupertinoColors.activeBlue.resolveFrom(context), labelColor: CupertinoColors.white,
+            AppButton(variant: AppButtonVariant.outlined, height: 28, width: 70, isLabelBold: true,
               onPressed: busy ? null : save, child: Text('Save'.tr)),
           ],
         ])),

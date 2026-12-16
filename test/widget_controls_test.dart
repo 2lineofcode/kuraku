@@ -209,7 +209,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(GetMaterialApp(theme: AppStyle.theme(Brightness.dark), home: Scaffold(body: Builder(builder: (context) => AppButton(
       label: 'Open', onPressed: () => showDialog<void>(context: context, builder: (context) => AppDialog(
-        title: const Text('Review changes'), content: Text(List.filled(100, 'Long content').join('\n')),
+        title: 'Review changes', content: Text(List.filled(100, 'Long content').join('\n')),
         actions: [AppButton(label: 'Cancel and return', onPressed: () => Navigator.pop(context)),
           AppButton(label: 'Save all changes', variant: AppButtonVariant.filled, onPressed: () => Navigator.pop(context))],
       )),

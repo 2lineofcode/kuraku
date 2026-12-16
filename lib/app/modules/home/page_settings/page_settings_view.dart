@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:ex_kit/ex.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +13,7 @@ import '../../../core/app_color.dart';
 import '../../../core/app_pin.dart';
 import '../../../core/app_pref.dart';
 import '../../../core/app_translations.dart';
+import '../../../core/mac_video_files.dart';
 import '../../../utils/helper.dart';
 import '../../../utils/r18_updater.dart';
 import '../../widgets/widget_controls.dart';
@@ -71,6 +74,12 @@ class PageSettingsView extends GetView<PageSettingsController> {
                     AppPref.setDefaultPlayer(value);
                   },
                 ))),
+                if (Platform.isMacOS)
+                  _settingRow('macOS file associations'.tr, AppButton(
+                    variant: AppButtonVariant.outlined,
+                    onPressed: () => _showDefaultVideoFormats(context),
+                    child: Text('Set as default video player'.tr),
+                  )),
                 _settingRow('Search Engine'.tr, Row(children: [
                   Expanded(child: Obx(() => _dropdown<String>(
                     value: AppPref.searchEngines.contains(controller.tecDefaultSearchEngine.value) ? controller.tecDefaultSearchEngine.value : AppPref.getDefaultSearchEngine(),
@@ -83,6 +92,7 @@ class PageSettingsView extends GetView<PageSettingsController> {
                   ))),
                   const SizedBox(width: 8),
                   AppButton(
+                    variant: AppButtonVariant.outlined,
                     onPressed: () async {
                       await Get.dialog(const SearchSitesDialog());
                       controller.tecDefaultSearchEngine.value = AppPref.getDefaultSearchEngine();
@@ -202,6 +212,89 @@ class PageSettingsView extends GetView<PageSettingsController> {
 
   Widget _sectionBackground(Widget child) => AppPanel(child: child);
 
+  Future<void> _showDefaultVideoFormats(BuildContext context) async {
+    var formats = MacVideoFiles.channel.invokeListMethod<String>('defaultFormats');
+    String? changing;
+    String? error;
+    await showDialog<void>(context: context, barrierDismissible: true, builder: (context) => StatefulBuilder(
+      builder: (context, setState) => PopScope(canPop: changing == null, child: AppDialog(
+        maxWidth: 384,
+        icon: CupertinoIcons.play_rectangle,
+        title: 'Default video player'.tr,
+        subtitle: 'Choose which formats open in KuraKu from Finder.'.tr,
+        content: FutureBuilder<List<String>?>(
+          future: formats,
+          builder: (context, snapshot) {
+            final loading = snapshot.connectionState != ConnectionState.done;
+            if (loading && !snapshot.hasData) {
+              return const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(child: SizedBox.square(dimension: 20, child: CircularProgressIndicator.adaptive(strokeWidth: 2))),
+              );
+            }
+            if (snapshot.hasError) return AppPanel(bordered: true, child: Column(children: [
+              Text('Could not read macOS file associations'.tr, textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              AppButton(variant: AppButtonVariant.outlined, label: 'Retry'.tr,
+                onPressed: () => setState(() {
+                  error = null;
+                  formats = MacVideoFiles.channel.invokeListMethod<String>('defaultFormats');
+                })),
+            ]));
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              AppPanel(bordered: true, padding: const EdgeInsets.symmetric(horizontal: 12), child: Column(children: [
+                for (final format in ['mp4', 'mkv', 'mov']) ...[
+                  if (format != 'mp4') Divider(height: 1, thickness: .5, color: AppColor.border),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: AppStyle.controlHeight + 16),
+                    child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(children: [
+                      Expanded(child: Text(format.toUpperCase(),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+                      const SizedBox(width: 8),
+                      Flexible(child: Align(alignment: Alignment.centerRight,
+                        child: snapshot.data?.contains(format) == true ? DecoratedBox(
+                          decoration: BoxDecoration(color: AppColor.success.withValues(alpha: .09),
+                            borderRadius: BorderRadius.circular(AppStyle.radius)),
+                          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              Icon(CupertinoIcons.check_mark, size: 12, color: AppColor.success),
+                              const SizedBox(width: 5),
+                              Flexible(child: Text('KuraKu is default'.tr,
+                                style: TextStyle(fontSize: 11, color: AppColor.success, fontWeight: FontWeight.w500))),
+                            ])),
+                        ) : AppButton(
+                          variant: AppButtonVariant.outlined,
+                          onPressed: changing != null || loading ? null : () async {
+                            setState(() { changing = format; error = null; });
+                            try {
+                              await MacVideoFiles.channel.invokeMethod<void>('setDefaultFormat', format);
+                            } on PlatformException catch (e) {
+                              error = e.message ?? e.code;
+                            }
+                            if (!context.mounted) return;
+                            setState(() {
+                              changing = null;
+                              formats = MacVideoFiles.channel.invokeListMethod<String>('defaultFormats');
+                            });
+                          },
+                          child: Text((changing == format ? 'Applying…' : 'Set as default').tr),
+                        ),
+                      )),
+                    ])),
+                  ),
+                ],
+              ])),
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 10),
+                child: Text(error!, style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.error))),
+            ]);
+          },
+        ),
+        actions: [AppButton(variant: AppButtonVariant.outlined, label: 'Done'.tr,
+          onPressed: changing != null ? null : () => Navigator.of(context).pop())],
+      )),
+    ));
+  }
+
   Widget buildPinSetting() => _section('Security'.tr, [
     _settingRow('PIN lock'.tr, Obx(() => Align(
       alignment: Alignment.centerRight,
@@ -218,9 +311,8 @@ class PageSettingsView extends GetView<PageSettingsController> {
   ]);
 
   Future<void> _editPin({bool disable = false}) async {
-    final saved = await showCupertinoDialog<bool>(
+    final saved = await showDialog<bool>(
       context: Get.context!,
-      barrierDismissible: false,
       builder: (context) => AppPinForm(
         disable: disable,
         onSuccess: () => Navigator.of(context).pop(true),
@@ -495,8 +587,10 @@ class PageSettingsView extends GetView<PageSettingsController> {
     var hsv = HSVColor.fromColor(colorFromHex(controller.tecAppAccent.text.trim()) ?? AppColor.accent);
     final picked = await showDialog<Color>(context: Get.context!, builder: (context) => StatefulBuilder(
       builder: (context, setState) => AppDialog(
-        maxWidth: 360,
-        title: Text('Accent color'.tr),
+        maxWidth: AppDialog.compactWidth,
+        icon: Icons.palette_outlined,
+        subtitle: 'Preview the accent before saving.'.tr,
+        title: 'Accent color'.tr,
         content: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           ClipRRect(borderRadius: BorderRadius.circular(AppStyle.radius), child: AspectRatio(
             aspectRatio: 1.6,
@@ -527,7 +621,7 @@ class PageSettingsView extends GetView<PageSettingsController> {
           ])),
         ]),
         actions: [
-          AppButton(label: 'Cancel'.tr, onPressed: () => Navigator.pop(context)),
+          AppButton(label: 'Cancel'.tr, variant: AppButtonVariant.outlined, onPressed: () => Navigator.pop(context)),
           AppButton(label: 'Save'.tr, variant: AppButtonVariant.outlined, onPressed: () => Navigator.pop(context, hsv.toColor())),
         ],
       ),

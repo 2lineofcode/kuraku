@@ -19,8 +19,10 @@ import '../../../data/database/_init_db.dart';
 import '../../../data/database/db_library.dart';
 import '../../../data/database/db_r18.dart';
 import '../../../data/database/db_videos.dart';
+import '../../../data/database/library_availability.dart';
 import '../../../data/database/library_health_check.dart';
 import '../../../data/database/library_reconciler.dart';
+import '../../../data/database/library_recovery.dart';
 import '../../../data/database/library_relocation.dart';
 import '../../../data/models/library_entity.dart';
 import '../../../data/models/videos_entity.dart';
@@ -42,14 +44,21 @@ mixin HomePanelLibrary {
   static HomeController get _controller => Get.find<HomeController>();
   static final Map<String, StreamSubscription<FileSystemEvent>> _libraryWatchSubs = {};
   static Timer? _libraryWatchDebounce;
+  static Timer? _driveTimer;
+  static final libraryRevision = 0.obs;
+  static final _metadataChecked = <String>{};
+  static bool _checkingDrives = false;
+  static List<Library> _watched = [];
   static Future<void> _libraryScanQueue = Future.value();
   static int _libraryScansPending = 0;
   static int _watchRetries = 0;
+  static DateTime _lastScan = DateTime.now();
   static final _pendingWatchRoots = <String>{};
   static bool _watchScanAll = false;
   static bool _watchersEnabled = false;
   static const Duration _watchDebounce = Duration(seconds: 3);
   static bool _repairInProgress = false;
+  static bool _enriching = false;
   static int _imageAlbumOpen = 0;
   static bool fileDragInProgress = false;
   static bool get canStartFileDrag => !fileDragInProgress && _libraryScansPending == 0;
@@ -77,6 +86,28 @@ mixin HomePanelLibrary {
     _watchersEnabled = true;
     final libraries = await DBLibrary.getAll();
     await _syncLibraryWatchers(libraries);
+    if (!_watchersEnabled) return;
+    _driveTimer ??= Timer.periodic(const Duration(seconds: 5), (_) => _checkConnections());
+  }
+
+  static Future<void> _checkConnections() async {
+    if (!_watchersEnabled || _checkingDrives || _libraryScansPending > 0 || _watched.isEmpty) return;
+    _checkingDrives = true;
+    try {
+      final suggestions = Map.of(LibraryAvailability.suggestions);
+      final changed = await LibraryAvailability.update(_watched);
+      if (!_watchersEnabled) return;
+      // Linux does not support recursive directory watches. Also recover from dropped events.
+      final interval = Platform.isLinux || _libraryWatchSubs.length < _watched.length - LibraryAvailability.roots.length
+        ? const Duration(minutes: 1) : const Duration(minutes: 10);
+      if (changed.isEmpty && !LibraryAvailability.suggestions.entries.any((e) => suggestions[e.key] != e.value)
+          && DateTime.now().difference(_lastScan) < interval) return;
+      await doRescanAllVideoFromLibrary(_watched, showSummaryToast: false);
+    } catch (e) {
+      AppLog.logW('[LibraryWatcher] Connection check failed: $e');
+    } finally {
+      _checkingDrives = false;
+    }
   }
 
   static Future<void> runStartupReconcile() async {
@@ -92,6 +123,12 @@ mixin HomePanelLibrary {
 
   static Future<void> stopAutoRescanWatcher() async {
     _watchersEnabled = false;
+    _driveTimer?.cancel();
+    _driveTimer = null;
+    _watched = [];
+    LibraryAvailability.reset();
+    _metadataChecked.clear();
+    _watchRetries = 0;
     for (final sub in _libraryWatchSubs.values) {
       await sub.cancel();
     }
@@ -102,11 +139,17 @@ mixin HomePanelLibrary {
     _libraryWatchDebounce = null;
   }
 
-  static Future<void> _syncLibraryWatchers(List<Library> libraries) async {
+  static Future<void> _syncLibraryWatchers(List<Library> libraries, {bool check = true}) async {
+    if (!_watchersEnabled) return;
+    _watched = libraries;
+    if (check) {
+      final changed = await LibraryAvailability.update(libraries);
+      if (changed.isNotEmpty) _scheduleAutoRescan();
+    }
     if (!_watchersEnabled) return;
     final roots = libraries.map((e) => (e.rootFolder ?? '').trim()).where((e) => e.isNotEmpty).toSet();
 
-    final toRemove = _libraryWatchSubs.keys.where((root) => !roots.contains(root)).toList();
+    final toRemove = _libraryWatchSubs.keys.where((root) => !roots.contains(root) || LibraryAvailability.roots.containsKey(root)).toList();
     for (final root in toRemove) {
       await _libraryWatchSubs[root]?.cancel();
       _libraryWatchSubs.remove(root);
@@ -114,16 +157,22 @@ mixin HomePanelLibrary {
 
     for (final root in roots) {
       if (!_watchersEnabled) return;
-      if (_libraryWatchSubs.containsKey(root)) continue;
+      if (_libraryWatchSubs.containsKey(root) || LibraryAvailability.roots.containsKey(root)) continue;
       final dir = Directory(root);
       if (!dir.existsSync()) continue;
 
       try {
-        final sub = dir.watch(recursive: true).listen((event) {
+        late final StreamSubscription<FileSystemEvent> sub;
+        sub = dir.watch(recursive: !Platform.isLinux).listen((event) {
           if (shouldIgnoreWatchEvent(event)) return;
           _scheduleAutoRescan(root: root);
         }, onError: (e) {
+          _scheduleAutoRescan(retry: true);
           AppLog.logW('[LibraryWatcher] Watch error for $root: $e');
+        }, onDone: () {
+          if (_libraryWatchSubs[root] != sub) return;
+          _libraryWatchSubs.remove(root);
+          _scheduleAutoRescan(root: root);
         });
 
         _libraryWatchSubs[root] = sub;
@@ -162,34 +211,197 @@ mixin HomePanelLibrary {
   /// This menu shows a list of libraries, allows adding new ones,
   /// and rescanning existing ones.
   static Future<void> open() async {
-
     if (Overlayment.count > 0) { await Overlayment.dismissLast(); return; }
 
-    final libraries = await DBLibrary.getAll();
-    bool isImageAlbum(Library item) => (item.images?.isNotEmpty ?? false) && (item.totalVideo ?? 0) == 0;
-    final videoLibraries = libraries.where((item) => !isImageAlbum(item)).toList();
-    final library = [...videoLibraries, ...libraries.where(isImageAlbum)];
-    final totalVideos = await DBVideos.getCount();
-
-    Future<void> addLibrary() async {
-      await Overlayment.dismissLast();
-      await showDialogAddorEditLibrary();
+    Future<(List<Library>, Map<String, int>)> load() async {
+      final libraries = await DBLibrary.getAll();
+      final counts = await Get.find<DBService>().dbMain.rawQuery(
+        'SELECT root_path, COUNT(*) AS total FROM videos WHERE is_deleted = 0 GROUP BY root_path');
+      return (libraries, {for (final row in counts) row['root_path'] as String? ?? '': row['total'] as int});
     }
 
-    Future<void> confirmAction(String title, Future<void> Function() action) async {
+    Future<void> dismissAndRun(Future<void> Function() action) async {
       await Overlayment.dismissLast();
-      AppConfirmDialog.show(
-        isDismissible: false,
-        title: Text(title),
-        content: Text('Are you sure?'.tr).pOnly(top: 8),
-        actions: [
-          AppDialogAction(child: Text('No'.tr), onPressed: () => Get.back()),
-          AppDialogAction(child: Text('Yes'.tr), onPressed: () async {
-            Get.back();
-            await action();
-          }),
-        ],
+      await action();
+    }
+
+    Widget menu(String tooltip, List<Widget> items) => MenuAnchor(
+      builder: (_, controller, _) => AppIconButton(
+        tooltip: tooltip,
+        icon: const HugeIcon(icon: HugeIcons.strokeRoundedMoreHorizontal, size: AppStyle.iconSize),
+        onPressed: () => controller.isOpen ? controller.close() : controller.open(),
+      ),
+      menuChildren: items,
+    );
+
+    Widget advanced(List<Library> libraries) => menu('Advanced'.tr, [
+      MenuItemButton(
+        leadingIcon: const Icon(Icons.manage_search_outlined, size: AppStyle.iconSize),
+        onPressed: () => dismissAndRun(showIssues),
+        child: Text('Library Issues'.tr),
+      ),
+      MenuItemButton(
+        leadingIcon: const Icon(Icons.build_outlined, size: AppStyle.iconSize),
+        onPressed: () async {
+          await Overlayment.dismissLast();
+          AppConfirmDialog.show(
+            icon: Icons.build_outlined,
+            title: 'Repair Metadata from R18'.tr,
+            subtitle: 'Use the R18 catalog to repair metadata for videos in your library.'.tr,
+            actions: [
+              AppDialogAction(child: Text('Cancel'.tr), onPressed: () => Get.back()),
+              AppDialogAction(isDefaultAction: true, child: Text('Repair'.tr), onPressed: () async {
+                Get.back();
+                await _repairAllMetadata(libraries);
+              }),
+            ],
+          );
+        },
+        child: Text('Repair Metadata from R18'.tr),
+      ),
+    ]);
+
+    Widget folder(Library item, int count, bool imageOnly) {
+      final path = item.rootFolder ?? '';
+      final alias = item.alias?.trim().isNotEmpty == true ? item.alias! : p.basename(path);
+      final imageCount = item.images?.length ?? 0;
+      final unavailable = LibraryAvailability.roots.containsKey(path);
+      void edit() => dismissAndRun(() => showDialogAddorEditLibrary(library: item));
+      void album() => dismissAndRun(() => openImageAlbum(item));
+      return AppPanel(
+        bordered: true,
+        padding: const EdgeInsets.all(4),
+        child: Row(children: [
+          AppIconButton(
+            onPressed: path.isEmpty || unavailable ? null : () => HelperOpener.openFolder(path),
+            icon: HugeIcon(icon: imageOnly ? HugeIcons.strokeRoundedImage01 : HugeIcons.strokeRoundedFolder01, size: AppStyle.iconSize),
+            tooltip: 'Open Folder `@{alias}`'.trNamed({'alias': alias}),
+          ),
+          const SizedBox(width: 4),
+          Expanded(child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppStyle.radius),
+              onTap: imageOnly && !unavailable ? album : edit,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(alias, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                  if (!imageOnly) ...[
+                    const SizedBox(height: 3),
+                    Tooltip(message: path, child: Text(path.isEmpty ? '<Select Path>'.tr : path.getLastSegments(),
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: AppColor.muted))),
+                  ],
+                ]),
+              ),
+            ),
+          )),
+          if (unavailable)
+            Tooltip(
+              message: (LibraryAvailability.suggestions.containsKey(path) ? 'Drive renamed' : switch (LibraryAvailability.roots[path]) {
+                LibraryHealthStatus.offlineDrive => 'Drive offline',
+                LibraryHealthStatus.missingFolder => 'Folder not found',
+                _ => 'Folder inaccessible',
+              }).tr,
+              child: Text('Offline'.tr, style: TextStyle(fontSize: 11, color: AppColor.muted)),
+            ),
+          if (unavailable && !imageOnly) const SizedBox(width: 6),
+          if (!imageOnly)
+            Tooltip(
+              message: 'Total Video: @{value}'.trNamed({'value': '$count'}),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(color: AppColor.selected, borderRadius: BorderRadius.circular(AppStyle.radius)),
+                child: Text('$count', style: const TextStyle(fontSize: 11)),
+              ),
+            ),
+          if (imageCount > 0 && !imageOnly && !unavailable) AppIconButton(
+            icon: const HugeIcon(icon: HugeIcons.strokeRoundedImage01, size: AppStyle.iconSize),
+            tooltip: 'Open image album'.tr,
+            onPressed: album,
+          ),
+          menu('Folder actions'.tr, [
+            MenuItemButton(onPressed: edit, child: Text((imageOnly ? 'Edit album' : 'Edit').tr)),
+            MenuItemButton(
+              onPressed: () => dismissAndRun(() => locateFolder(item)),
+              child: Text('Locate folder'.tr),
+            ),
+            MenuItemButton(
+              onPressed: path.isEmpty ? null : () => dismissAndRun(() => _doRescanVideoFromLibrary(item, fromAutoWatcher: false)),
+              child: Text('Rescan'.tr),
+            ),
+          ]),
+        ]),
       );
+    }
+
+    Widget content(List<Library> items, Map<String, int> counts) {
+      bool isImageAlbum(Library item) => (item.images?.isNotEmpty ?? false) && (item.totalVideo ?? 0) == 0
+        && (counts[item.rootFolder] ?? 0) == 0;
+      final videoLibraries = items.where((item) => !isImageAlbum(item)).toList();
+      final libraries = [...videoLibraries, ...items.where(isImageAlbum)];
+      return Obx(() {
+        final unavailable = LibraryAvailability.roots.keys.toSet();
+        final totalVideos = counts.values.fold<int>(0, (total, count) => total + count);
+        final images = items.where((item) => !unavailable.contains(item.rootFolder))
+          .fold<int>(0, (total, item) => total + (item.images?.length ?? 0));
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: AppButton(
+              label: 'Add folder'.tr,
+              variant: AppButtonVariant.filled,
+              icon: const HugeIcon(icon: HugeIcons.strokeRoundedAdd01, size: AppStyle.iconSize),
+              onPressed: () => dismissAndRun(showDialogAddorEditLibrary),
+            )),
+            if (libraries.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              AppIconButton(
+                icon: const HugeIcon(icon: HugeIcons.strokeRoundedRefresh01, size: AppStyle.iconSize),
+                tooltip: 'Rescan All Folders'.tr,
+                onPressed: () => dismissAndRun(() => doRescanAllVideoFromLibrary(libraries, recoverVideoCodes: true)),
+              ),
+              advanced(libraries),
+            ],
+          ]),
+          Divider(height: 24, color: AppColor.border),
+          Expanded(child: libraries.isEmpty
+              ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  HugeIcon(icon: HugeIcons.strokeRoundedInbox, size: AppStyle.emptyIconSize, color: AppColor.muted),
+                  const SizedBox(height: 12),
+                  Text('Add a folder to keep your library in sync automatically.'.tr,
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: AppStyle.fontSize, color: AppColor.muted)),
+                ]))
+              : ListView.separated(
+                  itemCount: libraries.length,
+                  separatorBuilder: (context, index) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) {
+                    final item = libraries[index];
+                    final imageOnly = isImageAlbum(item);
+                    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      if (index == 0 || index == videoLibraries.length) ...[
+                        if (index > 0) Divider(height: 16, color: AppColor.border),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text((imageOnly ? 'Images' : 'Videos').tr,
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColor.muted)),
+                        ),
+                      ],
+                      folder(item, counts[item.rootFolder] ?? 0, imageOnly),
+                    ]);
+                  },
+                )),
+          if (libraries.isNotEmpty) ...[
+            Divider(height: 24, color: AppColor.border),
+            Wrap(alignment: WrapAlignment.spaceBetween, spacing: 12, runSpacing: 4, children: [
+              Text('Total Folder: @{getCount}'.trNamed({'getCount': '${libraries.length}'}), style: TextStyle(fontSize: 11, color: AppColor.muted)),
+              Text('Total Video: @{getCount}'.trNamed({'getCount': '$totalVideos'}), style: TextStyle(fontSize: 11, color: AppColor.muted)),
+              if (images > 0) Text('Images: @{count}'.trNamed({'count': '$images'}), style: TextStyle(fontSize: 11, color: AppColor.muted)),
+            ]),
+          ],
+        ]);
+      });
     }
 
     WidgetsBinding.instance.scheduleFrame();
@@ -215,160 +427,60 @@ mixin HomePanelLibrary {
               ),
             ]),
             const SizedBox(height: 8),
-            Row(children: [
-              AppIconButton(
-                tooltip: 'Add New Library'.tr,
-                icon: const HugeIcon(icon: HugeIcons.strokeRoundedAdd01, size: AppStyle.iconSize),
-                onPressed: addLibrary,
-              ),
-              const SizedBox(width: 8),
-              AppIconButton(
-                icon: const HugeIcon(icon: HugeIcons.strokeRoundedRefresh01, size: AppStyle.iconSize),
-                tooltip: 'Rescan All Folders'.tr,
-                onPressed: library.isEmpty ? null : () => confirmAction(
-                  'Rescan All Folders'.tr, () => doRescanAllVideoFromLibrary(library, recoverVideoCodes: true),
-                ),
-              ),
-              const SizedBox(width: 8),
-              AppIconButton(
-                icon: const HugeIcon(icon: HugeIcons.strokeRoundedEdit01, size: AppStyle.iconSize),
-                tooltip: 'Repair Metadata from R18'.tr,
-                onPressed: library.isEmpty ? null : () => confirmAction(
-                  'Repair Metadata from R18'.tr, () => _repairAllMetadata(library),
-                ),
-              ),
-              const SizedBox(width: 8),
-              AppIconButton(
-                tooltip: 'Library Health Check'.tr,
-                icon: const HugeIcon(icon: HugeIcons.strokeRoundedCheckmarkCircle02, size: AppStyle.iconSize),
-                onPressed: library.isEmpty ? null : () async {
-                  await Overlayment.dismissLast();
-                  if (Get.context == null) return;
-                  final check = LibraryHealthCheck.run();
-                  await showDialog<void>(context: Get.context!,
-                    builder: (_) => LibraryHealthDialog(check: check));
+            Expanded(child: Obx(() {
+              libraryRevision.value;
+              DBVideos.revision.value;
+              return FutureBuilder(
+                future: load(),
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text('Could not refresh the library.'.tr),
+                    AppButton(label: 'Retry'.tr, onPressed: () => libraryRevision.value++),
+                  ]));
+                  if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+                  return content(snapshot.data!.$1, snapshot.data!.$2);
                 },
-              ),
-            ]),
-            Divider(height: 24, color: AppColor.border),
-            Expanded(child: library.isEmpty
-                ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    HugeIcon(icon: HugeIcons.strokeRoundedInbox, size: AppStyle.emptyIconSize, color: AppColor.muted),
-                    const SizedBox(height: 12),
-                    Text('No Data'.tr, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    Text('No Library Found, Please Add New Library by Click Button `+`'.tr,
-                      textAlign: TextAlign.center, style: TextStyle(fontSize: AppStyle.fontSize, color: AppColor.muted)),
-                  ]))
-                : ListView.separated(
-                    itemCount: library.length,
-                    separatorBuilder: (context, index) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final item = library[index];
-                      final path = item.rootFolder ?? '';
-                      final imageCount = item.images?.length ?? 0;
-                      final imageOnly = isImageAlbum(item);
-                      final unavailable = imageCount > 0 && !Directory(path).existsSync();
-                      final alias = item.alias?.trim().isNotEmpty == true ? item.alias! : p.basename(path);
-                      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        if (index == 0 || index == videoLibraries.length) ...[
-                          if (index > 0) Divider(height: 16, color: AppColor.border),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Text((imageOnly ? 'Images' : 'Videos').tr,
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColor.muted)),
-                          ),
-                        ],
-                        AppPanel(
-                          bordered: true,
-                          padding: const EdgeInsets.all(4),
-                          child: Row(children: [
-                            AppIconButton(
-                              onPressed: path.isEmpty ? null : () => HelperOpener.openFolder(path),
-                              icon: const HugeIcon(icon: HugeIcons.strokeRoundedFolder01, size: AppStyle.iconSize),
-                              tooltip: 'Open Folder `@{alias}`'.trNamed({'alias': alias}),
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(child: Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(AppStyle.radius),
-                                onTap: () async {
-                                  await Overlayment.dismissLast();
-                                  if (imageOnly) {
-                                    await openImageAlbum(item);
-                                  } else {
-                                    await showDialogAddorEditLibrary(library: item);
-                                  }
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text(alias, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                                    if (!imageOnly) ...[
-                                      if (imageCount > 0) Text(
-                                        unavailable ? 'Unavailable'.tr : 'Images: @{count}'.trNamed({'count': '$imageCount'}),
-                                        style: TextStyle(fontSize: 11, color: AppColor.muted)),
-                                      const SizedBox(height: 4),
-                                      Tooltip(message: path, child: Text(path.isEmpty ? '<Select Path>'.tr : path.getLastSegments(),
-                                        maxLines: 1, overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontSize: 11, color: AppColor.muted))),
-                                    ],
-                                  ]),
-                                ),
-                              ),
-                            )),
-                            if (!imageOnly) Tooltip(
-                              message: 'Total Video: @{value}'.trNamed({'value': '${item.totalVideo ?? 0}'}),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                decoration: BoxDecoration(color: AppColor.selected, borderRadius: BorderRadius.circular(AppStyle.radius)),
-                                child: Text('${item.totalVideo ?? 0}', style: const TextStyle(fontSize: 11)),
-                              ),
-                            ),
-                            if (imageCount > 0) AppIconButton(
-                              icon: HugeIcon(icon: imageOnly ? HugeIcons.strokeRoundedEdit01 : HugeIcons.strokeRoundedImage01, size: AppStyle.iconSize),
-                              tooltip: (imageOnly ? 'Edit album' : 'Open image album').tr,
-                              onPressed: () async {
-                                await Overlayment.dismissLast();
-                                if (imageOnly) {
-                                  await showDialogAddorEditLibrary(library: item);
-                                } else {
-                                  await openImageAlbum(item);
-                                }
-                              },
-                            ),
-                            AppIconButton(
-                              icon: const HugeIcon(icon: HugeIcons.strokeRoundedRefresh01, size: AppStyle.iconSize),
-                              tooltip: 'Rescan Folder `@{alias}`'.trNamed({'alias': alias}),
-                              onPressed: path.isEmpty ? null : () async {
-                                await Overlayment.dismissLast();
-                                await _doRescanVideoFromLibrary(item, fromAutoWatcher: false);
-                              },
-                            ),
-                          ]),
-                        ),
-                      ]);
-                    },
-                  )),
-            const SizedBox(height: 12),
-            AppPanel(
-              bordered: true,
-              padding: const EdgeInsets.all(8),
-              child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 12, runSpacing: 4, children: [
-                Text('Total Folder: @{getCount}'.trNamed({'getCount': '${library.length}'}), style: TextStyle(fontSize: 11, color: AppColor.muted)),
-                Text('Total Video: @{getCount}'.trNamed({'getCount': '$totalVideos'}), style: TextStyle(fontSize: 11, color: AppColor.muted)),
-                if (library.any((item) => item.images?.isNotEmpty ?? false))
-                  Text('Images: @{count}'.trNamed({'count': '${library.fold<int>(0, (count, item) => count + (item.images?.length ?? 0))}'}),
-                    style: TextStyle(fontSize: 11, color: AppColor.muted)),
-              ]),
-            ),
+              );
+            })),
           ]).p(AppStyle.panelPadding);
         }),
       ),
     );
   }
+
+  static Future<void> showIssues({String? root}) async {
+    if (Get.context == null) return;
+    final check = LibraryHealthCheck.run();
+    await showDialog<void>(context: Get.context!, builder: (_) => LibraryHealthDialog(
+      check: check,
+      root: root,
+      repairMetadata: (paths, onProgress) async {
+        await _repairMetadata(() async {
+          final targets = paths.toList();
+          final videos = <Videos>[];
+          for (var start = 0; start < targets.length; start += 500) {
+            final batch = targets.sublist(start, math.min(start + 500, targets.length));
+            final placeholders = List.filled(batch.length, '?').join(', ');
+            videos.addAll(await DBVideos.getAll(where: 'video_path IN ($placeholders)', whereArgs: batch));
+          }
+          return videos;
+        }, fillOnly: true, onProgress: onProgress);
+        return LibraryHealthCheck.run();
+      },
+    ));
+  }
+
+  static Future<void> locateFolder(Library library) async {
+    await showDialog<void>(context: Get.context!,
+      builder: (_) => LibraryRelocationDialog(library: library, onApply: relocateLibrary,
+        suggestedPath: LibraryAvailability.suggestions[library.rootFolder]));
+  }
+
+  static Future<void> reconnect(List<RecoveryMatch> matches) => _queueLibraryChange(() async {
+    await LibraryRecovery.reconnect(matches);
+    libraryRevision.value++;
+    _scheduleAutoRescan();
+  });
 
   static Future<void> openImageAlbum(Library library) async {
     final request = ++_imageAlbumOpen;
@@ -413,19 +525,12 @@ mixin HomePanelLibrary {
 
     if (isFromDrop) fnAlias.requestFocus();
 
-    AppConfirmDialog.show(
-      isDismissible: false,
-      title: HStack(
-        [
-          Text(
-            library != null ? 'ⵌ Edit `@{alias}`'.trNamed({'alias': '${library.alias}'}) : 'ⵌ New'.tr,
-            style: TextStyle(fontWeight: FontWeight.bold),
-            textAlign: TextAlign.left,
-            overflow: TextOverflow.ellipsis,
-          ).expand(),
-          AppIconButton(tooltip: 'Close'.tr, icon: const HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: AppStyle.iconSize), onPressed: Get.back),
-        ],
-      ).pOnly(bottom: 16),
+    unawaited(showDialog<void>(context: Get.context!, builder: (context) => Obx(() => PopScope(canPop: !isClicked.value, child: AppConfirmDialog(
+      icon: Icons.folder_outlined,
+      subtitle: 'Set the library name and folder.'.tr,
+      title: library != null ? 'ⵌ Edit `@{alias}`'.trNamed({'alias': '${library.alias}'}) : 'ⵌ New'.tr,
+      trailing: AppIconButton(tooltip: 'Close'.tr, icon: const HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: AppStyle.iconSize),
+        onPressed: isClicked.value ? null : () => Navigator.pop(context)),
       content: ConstrainedBox(
         constraints: BoxConstraints(minHeight: 90),
         child: VStack(
@@ -442,18 +547,22 @@ mixin HomePanelLibrary {
                 if (isClicked.value) return;
                 if (library == null) {
                   isClicked.value = true;
-                  await HelperFilePicker.pickFolderSubFolder().then((path) {
-                    if (path != null) {
+                  try {
+                    final path = await HelperFilePicker.pickFolderSubFolder();
+                    if (path != null && context.mounted) {
                       librarySelected.value = path;
                       tfAlias.text = path.alias?.toTitleCase ?? '';
                       tfRootPath.text = path.rootFolder ?? '';
                       totalVideo.value = path.videos?.length ?? 0;
                       totalImages.value = path.images?.length ?? 0;
                     }
-                    isClicked.value = false;
-                  });
+                  } on FileSystemException {
+                    if (context.mounted) await HelperToast.error('Folder inaccessible'.tr);
+                  } finally {
+                    if (context.mounted) isClicked.value = false;
+                  }
 
-                  fnAlias.requestFocus();
+                  if (context.mounted) fnAlias.requestFocus();
                 }
               },
             ).pOnly(bottom: 16),
@@ -464,7 +573,9 @@ mixin HomePanelLibrary {
               placeholderStyle: TextStyle(fontSize: 13, color: Vx.neutral500),
               prefix: HugeIcon(icon: HugeIcons.strokeRoundedTag01, size: AppStyle.iconSize).pOnly(left: 8),
               style: TextStyle(color: AppColor.text),
+              enabled: !isClicked.value,
               onSubmitted: (value) async {
+                if (isClicked.value) return;
                 await _onSubmit(
                   alias: tfAlias.text,
                   rootPath: tfRootPath.text,
@@ -483,20 +594,24 @@ mixin HomePanelLibrary {
         if (library != null && !isFromDrop) ...[
           AppDialogAction(
             child: Text('Relocate Library'.tr),
-            onPressed: () {
+            onPressed: isClicked.value ? null : () {
               Get.back();
-              showDialog<void>(context: Get.context!, barrierDismissible: false,
+              showDialog<void>(context: Get.context!,
                 builder: (_) => LibraryRelocationDialog(library: library, onApply: relocateLibrary));
             },
           ),
           AppDialogAction(
             child: Text('Delete'.tr, style: TextStyle(color: Vx.red500, fontSize: 13)),
-            onPressed: () async {
+            onPressed: isClicked.value ? null : () async {
+              if (isClicked.value) return;
+              isClicked.value = true;
               try {
                 await _doDeleteVideoFromLibrary(library);
-                Get.back();
+                if (context.mounted) Navigator.pop(context);
               } catch (e) {
                 await HelperToast.error(e.toString());
+              } finally {
+                if (context.mounted) isClicked.value = false;
               }
             },
           ),
@@ -504,7 +619,8 @@ mixin HomePanelLibrary {
 
         AppDialogAction(
           child: Text('Submit'.tr, style: TextStyle(fontSize: 13)),
-          onPressed: () async {
+          onPressed: isClicked.value ? null : () async {
+            if (isClicked.value) return;
             await _onSubmit(
               alias: tfAlias.text,
               rootPath: tfRootPath.text,
@@ -515,7 +631,7 @@ mixin HomePanelLibrary {
           },
         ),
       ],
-    );
+    )))));
   }
 
   /// Handles the submission logic for adding or editing a library.
@@ -533,18 +649,17 @@ mixin HomePanelLibrary {
       return;
     }
 
-    // Edit mode
-      if (library != null) {
+    if (library != null) {
+      Get.back();
+      if (isFromDrop) {
         library.alias = alias;
         library.rootFolder = rootPath;
-
-      if (isFromDrop) {
-        Get.back();
-        await _doAddorEditVideoFromLibrary(library);
+        await _addLibrary(library);
       } else {
-        Get.back();
-        await DBLibrary.update(library);
-        await startAutoRescanWatcher();
+        await _queueLibraryChange(() async {
+          final saved = await DBLibrary.getByID(library.id!);
+          if (saved.isNotEmpty) await DBLibrary.update(saved.single..alias = alias);
+        });
         await _controller.refreshVideoContent();
       }
       return;
@@ -553,43 +668,26 @@ mixin HomePanelLibrary {
     // Add mode
     librarySelected.alias = alias;
     Get.back();
-    await _doAddorEditVideoFromLibrary(librarySelected);
-    await startAutoRescanWatcher();
+    await _addLibrary(librarySelected);
   }
 
-
-  // ────────────────────────────────────────────────────────────────
-  // ** MAIN PROCESSES
-  /// Processes and adds/edits videos from a specific library.
-  /// Scans for video files and updates the database with metadata if available.
-  // ────────────────────────────────────────────────────────────────
-  static Future<void> _doAddorEditVideoFromLibrary(
-    Library library, {
-    bool refreshAfter = true,
-    bool showFinishToast = true,
-    bool showLoading = true,
-  }) async {
-    AppLog.logD('Start processing library: ${library.alias}');
-    final sw = Stopwatch();
-    sw.start();
-
-    if (showLoading) {
-      _controller.footerText.value = '◎ Scanning and processing videos...'.tr;
-      _controller.change(200, status: RxStatus.loading());
-    }
-
-    final libraries = await DBLibrary.getAll();
-    libraries.removeWhere((item) => item.rootFolder == library.rootFolder);
-    await doRescanAllVideoFromLibrary([...libraries, library], showSummaryToast: false);
-
-    sw.stop();
-    AppLog.logD('Time taken: ${sw.elapsedMilliseconds}ms');
-    if (showFinishToast) {
-      await HelperToast.success('Library saved'.tr);
-    }
-
-    if (refreshAfter) {
-      await _controller.onRefreshAllContent();
+  static Future<void> _addLibrary(Library library) async {
+    try {
+      final folder = Library(rootFolder: library.rootFolder, alias: library.alias);
+      var added = false;
+      await _queueLibraryChange(() async {
+        added = await DBLibrary.add(folder);
+      });
+      if (!added) {
+        await HelperToast.warn('This folder is already in your library.'.tr);
+        return;
+      }
+      libraryRevision.value++;
+      await startAutoRescanWatcher();
+      await doRescanAllVideoFromLibrary(await DBLibrary.getAll(), showSummaryToast: false);
+    } catch (e) {
+      AppLog.logE('[Library] Add folder failed: $e');
+      await HelperToast.error('Could not refresh the library.'.tr);
     }
   }
 
@@ -597,7 +695,6 @@ mixin HomePanelLibrary {
     final videos = library.videos ?? const <String>[];
     final totalVideos = videos.length;
     final videosToAdd = <Videos>[];
-    var processedCounter = 0;
     var cursor = 0;
     final workerCount = math.min(6, totalVideos);
 
@@ -612,11 +709,6 @@ mixin HomePanelLibrary {
         if (processedVideo != null) {
           videosToAdd.add(processedVideo);
         }
-
-        processedCounter++;
-        if (processedCounter % 1 == 0 || processedCounter == totalVideos) {
-          _controller.loadingText.value = 'Progress: @{processedCounter} of @{totalVideos} (@{toInt}%)'.trNamed({'processedCounter': '$processedCounter', 'totalVideos': '$totalVideos', 'toInt': '${(processedCounter * 100 / totalVideos).toInt()}'});
-        }
       }
     });
     await Future.wait(workers);
@@ -624,7 +716,14 @@ mixin HomePanelLibrary {
     return videosToAdd;
   }
 
-  static Future<void> _repairAllMetadata(List<Library> libraries) async {
+  static Future<void> _repairAllMetadata(List<Library> libraries) => _repairMetadata(() async {
+    final roots = libraries.map((library) => library.rootFolder).toSet();
+    return (await DBVideos.getAll()).where((video) => roots.contains(video.rootPath)).toList();
+  });
+
+  static Future<void> _repairMetadata(Future<List<Videos>> Function() loadVideos, {
+    bool fillOnly = false, ValueChanged<MetadataRepairProgress>? onProgress,
+  }) async {
     if (_repairInProgress) return;
     if (Get.find<DBService>().dbR18 == null) {
       await HelperToast.warn('R18 database is unavailable. Download it from Settings first.'.tr);
@@ -635,14 +734,16 @@ mixin HomePanelLibrary {
     var skipped = 0;
     var failed = 0;
     try {
-      final roots = libraries.map((library) => library.rootFolder).toSet();
-      final videos = (await DBVideos.getAll()).where((video) => roots.contains(video.rootPath)).toList();
-      _controller.change(200, status: RxStatus.loading());
+      final videos = await loadVideos();
+      onProgress?.call((processed: 0, total: videos.length, updated: 0));
+      if (!fillOnly) _controller.change(200, status: RxStatus.loading());
       for (var i = 0; i < videos.length; i++) {
-        _controller.footerText.value = 'Repairing metadata from R18...'.tr;
-        _controller.loadingText.value = 'Progress: @{i} of @{length}'.trNamed({'i': '${i + 1}', 'length': '${videos.length}'});
+        if (!fillOnly) {
+          _controller.footerText.value = 'Repairing metadata from R18...'.tr;
+          _controller.loadingText.value = 'Progress: @{i} of @{length}'.trNamed({'i': '${i + 1}', 'length': '${videos.length}'});
+        }
         try {
-          if (await repairVideoMetadata(videos[i])) {
+          if (await repairVideoMetadata(videos[i], fillOnly: fillOnly)) {
             updated++;
           } else {
             skipped++;
@@ -651,26 +752,61 @@ mixin HomePanelLibrary {
           failed++;
           AppLog.logE('[RepairMetadata] ${videos[i].videoPath}: $e');
         }
+        onProgress?.call((processed: i + 1, total: videos.length, updated: updated));
       }
-      await _controller.onRefreshAllContent();
-      await Get.forceAppUpdate();
+      if (fillOnly) {
+        if (updated > 0) await _controller.refreshVideoContent();
+      } else {
+        await _controller.onRefreshAllContent();
+        await Get.forceAppUpdate();
+      }
       await HelperToast.info('Metadata • @{updated} updated • @{skipped} skipped • @{failed} failed'.trNamed({'updated': '$updated', 'skipped': '$skipped', 'failed': '$failed'}));
     } catch (e) {
       await HelperToast.error('Metadata repair failed: @{e}'.trNamed({'e': '$e'}));
     } finally {
       _repairInProgress = false;
-      _controller.change(200, status: RxStatus.success());
-      await _controller.updateFooterSummary();
+      if (!fillOnly) {
+        _controller.change(200, status: RxStatus.success());
+        await _controller.updateFooterSummary();
+      }
+    }
+  }
+
+  static Future<void> _fillMissingMetadata() async {
+    if (_repairInProgress || _enriching || Get.find<DBService>().dbR18 == null) return;
+    _enriching = true;
+    var updated = false;
+    try {
+      final videos = await DBVideos.getAll(where: '''
+        TRIM(COALESCE(video_code, '')) != '' AND (
+          TRIM(COALESCE(title, '')) = '' OR TRIM(COALESCE(poster, '')) = ''
+          OR TRIM(COALESCE(release_date, '')) = '' OR COALESCE(duration, 0) <= 0
+          OR COALESCE(actress, '') IN ('', '[]') OR COALESCE(category, '') IN ('', '[]'))
+      ''');
+      for (final video in videos) {
+        if (!_watchersEnabled || _repairInProgress || _controller.isClosed) return;
+        if (!_metadataChecked.add('${video.id}:${video.videoCode}')) continue;
+        try {
+          if (await repairVideoMetadata(video, fillOnly: true)) updated = true;
+        } catch (e) {
+          AppLog.logW('[Library] Metadata unavailable for ${video.id}: $e');
+        }
+      }
+    } catch (e) {
+      AppLog.logW('[Library] Background metadata lookup failed: $e');
+    } finally {
+      _enriching = false;
+      if (updated && _watchersEnabled) await _controller.refreshVideoContent();
     }
   }
 
   @visibleForTesting
-  static Future<bool> repairVideoMetadata(Videos video) async {
+  static Future<bool> repairVideoMetadata(Videos video, {bool fillOnly = false}) async {
     final code = HelperMisc.resolveVideoCode(videoCode: video.videoCode, videoPath: video.videoPath, title: video.title);
     if (code.isEmpty) return false;
     final metadata = await processVideo(video.videoPath ?? '', video.rootPath, code: code, metadataOnly: true);
     if (metadata == null) return false;
-    return await DBVideos.updateMetadata(video, metadata, notify: false) > 0;
+    return await DBVideos.updateMetadata(video, metadata, notify: false, fillOnly: fillOnly) > 0;
   }
 
   // ** PROCESS VIDEO
@@ -772,7 +908,7 @@ mixin HomePanelLibrary {
 
   static Future<void> _doRescanVideoFromLibrary(Library library, {bool fromAutoWatcher = true}) async {
     await doRescanAllVideoFromLibrary(await DBLibrary.getAll(),
-      showSummaryToast: !fromAutoWatcher, preserveInputState: fromAutoWatcher, recoverVideoCodes: !fromAutoWatcher);
+      roots: {library.rootFolder!}, showSummaryToast: !fromAutoWatcher, preserveInputState: fromAutoWatcher, recoverVideoCodes: !fromAutoWatcher);
   }
 
   static Future<void> _queueLibraryChange(Future<void> Function() action) {
@@ -794,9 +930,12 @@ mixin HomePanelLibrary {
 
   static Future<void> relocateLibrary(LibraryRelocation preview) => _queueLibraryChange(() async {
     await preview.apply();
+    libraryRevision.value++;
+    _scheduleAutoRescan();
     // The relocation is already committed; a UI refresh failure must not report a rollback.
     try {
-      await _syncLibraryWatchers(await DBLibrary.getAll());
+      final libraries = await DBLibrary.getAll();
+      await _syncLibraryWatchers(libraries);
       if (!Get.isRegistered<HomeController>() || _controller.isClosed) return;
       await _controller.updateFooterSummary();
       await _controller.refreshVideoContent();
@@ -815,18 +954,42 @@ mixin HomePanelLibrary {
     return _queueLibraryChange(() async {
         if (!Get.isRegistered<HomeController>() || _controller.isClosed) return;
         if (libraries.isEmpty) return;
-        _controller.footerText.value = '◎ Rescanning...'.tr;
-        final scanRoots = roots == null ? null : {
+        if (roots == null) _lastScan = DateTime.now();
+        if (showSummaryToast) _controller.footerText.value = '◎ Rescanning...'.tr;
+        final registered = await DBLibrary.getAll();
+        final changedRoots = await LibraryAvailability.update(registered);
+        await _syncLibraryWatchers(registered, check: false);
+        if (await DBLibrary.restoreOfflineSnapshot(LibraryAvailability.roots.keys.toList())) {
+          libraryRevision.value++;
+          await _controller.refreshVideoContent();
+        }
+        for (final library in registered) {
+          final suggested = LibraryAvailability.suggestions[library.rootFolder];
+          if (suggested == null) continue;
+          try {
+            final preview = await LibraryRelocation.preview(library, suggested);
+            if (preview.entries.isEmpty || preview.count(RelocationStatus.matched) != preview.entries.length) continue;
+            await preview.apply();
+            libraryRevision.value++;
+            await _controller.refreshVideoContent();
+            _scheduleAutoRescan();
+          } catch (e) {
+            AppLog.logW('[Library] Could not verify new mount: $e');
+          }
+        }
+        final scanRoots = roots == null || changedRoots.isNotEmpty || LibraryAvailability.suggestions.isNotEmpty ? null : {
           for (final library in libraries)
             if (library.rootFolder != null && roots.any((root) => root == library.rootFolder
                 || p.isWithin(root, library.rootFolder!) || p.isWithin(library.rootFolder!, root))) library.rootFolder!,
         };
         final snapshots = <Library>[];
         final previous = <String, Library>{};
+        var incomplete = false;
         Future<void> scan(Library library) async {
           final saved = (library.id ?? '').isEmpty ? null : await DBLibrary.getByID(library.id!);
           if (saved != null && saved.isEmpty) return;
           final current = saved?.single ?? library;
+          if (LibraryAvailability.roots.containsKey(current.rootFolder)) return;
           previous[current.rootFolder ?? ''] = current;
           try {
             final scanned = await HelperFilePicker.scanFolderAndSubFolder(current.rootFolder ?? '');
@@ -834,6 +997,7 @@ mixin HomePanelLibrary {
             snapshots.add(Library.fromJson(current.toJson())
               ..images = scanned.images..videos = scanned.videos..subFolder = scanned.subFolder..totalVideo = scanned.totalVideo);
           } catch (e) {
+            incomplete = true;
             AppLog.logW('[RescanAll] Could not access folder: ${library.rootFolder}. Skipping this library.');
           }
         }
@@ -850,15 +1014,25 @@ mixin HomePanelLibrary {
             if (!scanRoots.contains(library.rootFolder)) await scan(library);
           }
         }
-        if (snapshots.isEmpty) return;
+        if (snapshots.isEmpty) {
+          if (incomplete) _scheduleAutoRescan(retry: true);
+          await _controller.updateFooterSummary();
+          if (showSummaryToast) await HelperToast.warn('No accessible folders'.tr);
+          return;
+        }
         final result = await LibraryReconciler.reconcile(snapshots, prepareVideos: _prepareVideos);
         if (!Get.isRegistered<HomeController>() || _controller.isClosed) return;
         var recovered = 0;
-        if (recoverVideoCodes) {
+        if (recoverVideoCodes || result.changed || roots == null) {
           for (final library in snapshots) { recovered += await DBVideos.recoverMissingVideoCodes(library.rootFolder!); }
         }
-        if (result.retry) _scheduleAutoRescan(retry: true);
-        await _syncLibraryWatchers(await DBLibrary.getAll());
+        if (result.retry || incomplete) {
+          _scheduleAutoRescan(retry: true);
+        } else {
+          _watchRetries = 0;
+        }
+        final saved = await DBLibrary.getAll();
+        await _syncLibraryWatchers(saved);
         await _controller.updateFooterSummary();
         if (showSummaryToast) {
           await HelperToast.info('Finish • @{added} added • @{missing} missing • @{moved} moved'.trNamed({
@@ -866,8 +1040,12 @@ mixin HomePanelLibrary {
           }));
         }
         if (result.changed || recovered > 0) {
+          libraryRevision.value++;
           await _controller.refreshVideoContent();
           if (!preserveInputState) await _controller.onRefreshAllContent();
+        }
+        if (_watchersEnabled && (roots == null || result.changed || recovered > 0)) {
+          unawaited(_fillMissingMetadata());
         }
     });
   }

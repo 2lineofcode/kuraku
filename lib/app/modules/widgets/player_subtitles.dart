@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -8,6 +9,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/app_pref.dart';
 import '../../core/app_translations.dart';
+import 'player_menu.dart';
+import 'widget_surfaces.dart';
 
 const _subtitleDefaults = SubtitleViewConfiguration();
 
@@ -82,13 +85,15 @@ class _PlayerSubtitlePaddingState extends State<PlayerSubtitlePadding> {
 
 class PlayerSubtitleMenu extends StatelessWidget {
   const PlayerSubtitleMenu({
-    super.key, required this.videoState, required this.pickSubtitle, required this.selectSubtitle, required this.builder,
+    super.key, required this.videoState, required this.pickSubtitle, required this.selectSubtitle,
+    required this.onOpen, required this.onClose,
   });
 
   final VideoState videoState;
   final Future<void> Function() pickSubtitle;
   final Future<void> Function(SubtitleTrack) selectSubtitle;
-  final Widget Function(List<(String, bool)> items, Future<void> Function(int) onSelected) builder;
+  final VoidCallback onOpen;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -109,19 +114,25 @@ class PlayerSubtitleMenu extends StatelessWidget {
                 if (track.id != 'auto' && track.id != 'no') track,
               if (selected.uri) selected,
             ];
-            return builder([
-              for (final track in tracks) (_trackLabel(track), track == selected),
-              ('Load subtitle file…'.tr, false),
-              ('Subtitle settings…'.tr, false),
-            ], (index) async {
-              if (index < tracks.length) {
-                if (tracks[index] != selected) await selectSubtitle(tracks[index]);
-              } else if (index == tracks.length) {
-                await pickSubtitle();
-              } else {
-                await _showSettings(context);
-              }
-            });
+            return PlayerMenu(
+              tooltip: 'Subtitles'.tr,
+              onOpen: onOpen,
+              onClose: onClose,
+              child: const Icon(CupertinoIcons.captions_bubble, color: Colors.white, size: 16),
+              items: [
+                for (final track in tracks)
+                  PlayerMenuItem(
+                    _trackLabel(track),
+                    selected: track == selected,
+                    onPressed: () async {
+                      if (track != selected) await selectSubtitle(track);
+                    },
+                  ),
+                PlayerMenu.divider,
+                PlayerMenuItem('Load subtitle file…'.tr, icon: CupertinoIcons.folder, onPressed: pickSubtitle),
+                PlayerMenuItem('Subtitle settings…'.tr, icon: CupertinoIcons.gear, onPressed: () => _showSettings(context)),
+              ],
+            );
           },
         );
       },
@@ -178,10 +189,12 @@ class PlayerSubtitleMenu extends StatelessWidget {
           if (context.mounted) Navigator.of(context).pop();
         }
 
-        final dialog = AlertDialog(
-          title: Text('Subtitle settings'.tr),
-          scrollable: true,
-          content: SizedBox(width: 280, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        final dialog = AppDialog(
+          maxWidth: AppDialog.compactWidth,
+          icon: Icons.subtitles_outlined,
+          subtitle: 'Adjust how subtitles look during playback.'.tr,
+          title: 'Subtitle settings'.tr,
+          content: AppPanel(bordered: true, child: Column(mainAxisSize: MainAxisSize.min, children: [
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               Text('Subtitle text size'.tr),
               Text(fontSize.round().toString()),
@@ -194,7 +207,7 @@ class PlayerSubtitleMenu extends StatelessWidget {
                 apply();
               },
             ),
-            SwitchListTile(
+            Material(type: MaterialType.transparency, child: SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text('Subtitle background'.tr),
               value: background,
@@ -202,19 +215,19 @@ class PlayerSubtitleMenu extends StatelessWidget {
                 setState(() => background = value);
                 apply();
               },
-            ),
+            )),
             if (saveFailed)
               Text('Failed to save subtitle settings. Please try again.'.tr, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ])),
           actions: [
-            TextButton(onPressed: saving ? null : () {
+            AppDialogAction(onPressed: saving ? null : () {
               setState(() {
                 fontSize = _subtitleDefaults.style.fontSize!;
                 background = true;
               });
               apply();
             }, child: Text('Reset'.tr)),
-            TextButton(onPressed: saving ? null : close, child: Text('Close'.tr)),
+            AppDialogAction(isDefaultAction: true, onPressed: saving ? null : close, child: Text('Close'.tr)),
           ],
         );
         return PopScope<void>(

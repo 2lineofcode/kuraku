@@ -8,6 +8,8 @@ import 'package:get_secure_storage/get_secure_storage.dart';
 import 'package:kuraku/app/core/app_color.dart';
 import 'package:kuraku/app/core/app_setting.dart';
 import 'package:kuraku/app/data/database/_init_db.dart';
+import 'package:kuraku/app/data/database/library_availability.dart';
+import 'package:kuraku/app/data/database/library_health_check.dart';
 import 'package:kuraku/app/data/models/videos_entity.dart';
 import 'package:kuraku/app/modules/home/home_controller.dart';
 import 'package:kuraku/app/modules/home/home_panel/home_panel_cart.dart';
@@ -41,8 +43,12 @@ class _Service extends DBService {
 }
 
 class _Database implements Database {
+  Videos? trackedVideo;
+
   @override
   Future<List<Map<String, Object?>>> query(String table, {bool? distinct, List<String>? columns, String? where, List<Object?>? whereArgs, String? groupBy, String? having, String? orderBy, int? limit, int? offset}) async {
+    final video = trackedVideo;
+    if (video != null && whereArgs?.single == video.id) return [video.toJson()];
     return [{'id': 'video-1', 'is_favorite': 0}];
   }
 
@@ -257,8 +263,17 @@ void main() {
     expect(Overlayment.count, 0);
   });
 
-  panelTest('playing the cart warns instead of opening a player when no file exists', (tester) async {
-    home.cart.add(_video(code: 'ABP-001', path: '/definitely/missing/ABP-001.mp4'));
+  panelTest('playing the cart offers recovery when all files are offline', (tester) async {
+    const root = '/definitely/missing';
+    final video = _video(code: 'ABP-001', path: '$root/ABP-001.mp4')..rootPath = root;
+    final db = Get.find<DBService>().dbMain as _Database;
+    db.trackedVideo = video;
+    LibraryAvailability.roots[root] = LibraryHealthStatus.offlineDrive;
+    addTearDown(() {
+      db.trackedVideo = null;
+      LibraryAvailability.reset();
+    });
+    home.cart.add(video);
     await pump(tester);
 
     unawaited(HomePanelCart.open());
@@ -267,8 +282,10 @@ void main() {
     await tester.tap(find.byTooltip('Play as Playlist'));
     await tester.pumpAndSettle();
 
-    expect(Overlayment.count, 1, reason: 'the panel stays open when nothing can be played');
-    expect(HomePanelAppLog.appLogRuntime.map((entry) => entry.content), contains(contains('No playable video found')));
+    expect(Overlayment.count, 0);
+    expect(find.text('Drive offline'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
   });
 
   panelTest('batch delete counts successful files and keeps failed entries for retry', (tester) async {
@@ -283,7 +300,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Delete All This Files'));
     await tester.pumpAndSettle();
-    final confirm = tester.widget<AppDialogAction>(find.ancestor(of: find.text('Yes'), matching: find.byType(AppDialogAction)));
+    final confirm = tester.widget<AppDialogAction>(find.ancestor(of: find.text('Delete permanently'), matching: find.byType(AppDialogAction)));
     await tester.runAsync(confirm.onPressed as Future<void> Function());
     await tester.pumpAndSettle();
     expect(file.existsSync(), isFalse);
@@ -310,7 +327,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete file'));
     await tester.pumpAndSettle();
-    final confirm = tester.widget<AppDialogAction>(find.ancestor(of: find.text('Yes'), matching: find.byType(AppDialogAction)));
+    final confirm = tester.widget<AppDialogAction>(find.ancestor(of: find.text('Delete permanently'), matching: find.byType(AppDialogAction)));
     await tester.runAsync(confirm.onPressed as Future<void> Function());
     await tester.pumpAndSettle();
     expect(home.cart, [failed]);
