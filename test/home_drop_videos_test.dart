@@ -21,6 +21,12 @@ class _Database extends ChatTestDatabase {
   final paths = <String>[];
 
   @override
+  Future<List<Map<String, Object?>>> rawQuery(String sql, [List<Object?>? arguments]) {
+    if (sql.contains('FROM video_file_identity')) return Future.value([]);
+    return super.rawQuery(sql, arguments);
+  }
+
+  @override
   Future<List<Map<String, Object?>>> query(String table, {bool? distinct, List<String>? columns, String? where, List<Object?>? whereArgs, String? groupBy, String? having, String? orderBy, int? limit, int? offset}) async {
     if (table != 'videos') return super.query(table, where: where, whereArgs: whereArgs);
     expect(where, anyOf('video_path = ? AND is_deleted = 0', 'video_path = ? COLLATE NOCASE AND is_deleted = 0'));

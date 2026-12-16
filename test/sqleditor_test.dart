@@ -221,8 +221,8 @@ void main() {
     expect(find.text('Generate SQL with AI'), findsOneWidget);
     final prompt = find.descendant(of: find.byType(AppDialog), matching: find.byType(AppTextField));
     await tester.enterText(prompt, 'Show the newest videos');
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Generate')).onPressed, isNotNull);
-    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Insert SQL')).onPressed, isNull);
+    expect(tester.widget<AppButton>(find.widgetWithText(AppButton, 'Generate')).onPressed, isNotNull);
+    expect(tester.widget<AppButton>(find.widgetWithText(AppButton, 'Insert SQL')).onPressed, isNull);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
@@ -303,7 +303,7 @@ void main() {
     await tester.tap(find.text('Generate'));
     await tester.pumpAndSettle();
     expect(controller.aiSql.value, isEmpty);
-    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Insert SQL')).onPressed, isNull);
+    expect(tester.widget<AppButton>(find.widgetWithText(AppButton, 'Insert SQL')).onPressed, isNull);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

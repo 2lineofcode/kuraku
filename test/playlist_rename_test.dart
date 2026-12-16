@@ -98,7 +98,7 @@ void main() {
   testWidgets('Edit Playlist allows changing the name', (tester) async {
     await tester.pumpWidget(const GetMaterialApp(home: Scaffold(body: SizedBox.shrink())));
     await tester.pumpAndSettle();
-    await HomePanelPlaylist.showDialogAddOrEditPlaylist(playlist: Playlist(id: 'playlist-1', name: 'Old name', cover: 'cover'));
+    final dialog = HomePanelPlaylist.showDialogAddOrEditPlaylist(playlist: Playlist(id: 'playlist-1', name: 'Old name', cover: 'cover'));
     await tester.pumpAndSettle();
     final field = find.byWidgetPredicate((widget) => widget is CupertinoTextField && widget.placeholder == 'Name');
     expect(tester.widget<CupertinoTextField>(field).readOnly, isFalse);
@@ -106,6 +106,7 @@ void main() {
     expect(tester.widget<CupertinoTextField>(field).controller!.text, 'New name');
     Get.back();
     await tester.pumpAndSettle();
+    await dialog;
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
