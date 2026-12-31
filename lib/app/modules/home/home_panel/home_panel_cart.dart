@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:ex_kit/ex.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hugeicons/hugeicons.dart';
@@ -10,8 +12,10 @@ import 'package:path/path.dart' as p;
 import '../../../core/app_color.dart';
 import '../../../core/app_logging.dart';
 import '../../../core/app_translations.dart';
+import '../../../data/database/db_library.dart';
 import '../../../data/models/videos_entity.dart';
 import '../../../utils/helper.dart';
+import '../../../utils/video_file_mover.dart';
 import '../../player/player_multi_view.dart';
 import '../../widgets/widget_controls.dart';
 import '../../widgets/widget_style.dart';
@@ -102,6 +106,12 @@ mixin HomePanelCart {
                     ),
                     const Spacer(),
                     AppIconButton(
+                      tooltip: 'Move All this to folder'.tr,
+                      icon: const HugeIcon(icon: HugeIcons.strokeRoundedFolderTransfer, size: AppStyle.iconSize),
+                      onPressed: empty ? null : () => _moveVideos(items),
+                    ),
+                    const SizedBox(width: 8),
+                    AppIconButton(
                       tooltip: 'Delete All This Files'.tr,
                       color: Theme.of(context).colorScheme.error,
                       icon: const HugeIcon(icon: HugeIcons.strokeRoundedDelete02, size: AppStyle.iconSize),
@@ -171,6 +181,10 @@ mixin HomePanelCart {
               onPressed: () => menu.isOpen ? menu.close() : menu.open(),
             ),
             menuChildren: [MenuItemButton(
+              onPressed: () => _moveVideos([video]),
+              leadingIcon: const HugeIcon(icon: HugeIcons.strokeRoundedFolderTransfer, size: AppStyle.iconSize),
+              child: Text('Move to folder'.tr),
+            ), MenuItemButton(
               onPressed: () => _deleteVideos([video]),
               leadingIcon: HugeIcon(icon: HugeIcons.strokeRoundedDelete02, size: AppStyle.iconSize, color: Theme.of(context).colorScheme.error),
               child: Text('Delete file'.tr, style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -228,6 +242,103 @@ mixin HomePanelCart {
         ),
       ],
     );
+  }
+
+  // ────────────────────────────────────────────────────────────────
+  // > Move Videos
+  // ────────────────────────────────────────────────────────────────
+  static Future<void> _moveVideos(List<Videos> videos) async {
+    await Overlayment.dismissLast();
+
+    final folder = await FilePicker.getDirectoryPath();
+    if (folder == null) return;
+    final pending = videos.where((video) => (video.videoPath ?? '').isNotEmpty && !p.equals(p.dirname(video.videoPath!), folder)).toList();
+    if (pending.isEmpty) {
+      await HelperToast.info('The files are already in that folder.'.tr);
+      return;
+    }
+
+    final libraries = await DBLibrary.getAll();
+    final inLibrary = libraries.any((library) {
+      final root = library.rootFolder ?? '';
+      return root.isNotEmpty && (p.equals(root, folder) || p.isWithin(root, folder));
+    });
+    final size = pending.fold<num>(0, (total, video) => total + (video.filesize ?? 0));
+
+    final confirmed = await showDialog<bool>(
+      context: Get.context!,
+      builder: (context) => AppConfirmDialog(
+        icon: Icons.drive_file_move_outlined,
+        title: 'Move files?'.tr,
+        subtitle: '@count video files (@size) will be moved to this folder.'.trParams({'count': '${pending.length}', 'size': size.toFileSizeFormat()}),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(folder),
+          if (!inLibrary) Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('This folder is not part of your library, so it will not be rescanned.'.tr,
+              style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.error)),
+          ),
+        ]),
+        actions: [
+          AppDialogAction(onPressed: () => Navigator.of(context).pop(false), child: Text('Cancel'.tr)),
+          AppDialogAction(isDefaultAction: true, onPressed: () => Navigator.of(context).pop(true), child: Text('Move'.tr)),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final status = ValueNotifier<(int, double?)>((0, null));
+    var cancelled = false;
+    var done = false;
+    final navigator = Navigator.of(Get.context!, rootNavigator: true);
+    final progress = DialogRoute<void>(
+      context: Get.context!,
+      barrierDismissible: false,
+      builder: (context) => PopScope(
+        canPop: false,
+        child: ValueListenableBuilder(
+          valueListenable: status,
+          builder: (context, value, _) => AppConfirmDialog(
+            icon: Icons.drive_file_move_outlined,
+            title: 'Moving files'.tr,
+            subtitle: '${value.$1 + 1} / ${pending.length}  ·  ${p.basename(pending[value.$1].videoPath!)}',
+            content: LinearProgressIndicator(value: value.$2),
+            actions: [AppDialogAction(onPressed: () => navigator.pop(), child: Text('Cancel'.tr))],
+          ),
+        ),
+      ),
+    );
+    // Closing the dialog, including with Esc, cancels the remaining work.
+    unawaited(navigator.push(progress).then((_) { if (!done) cancelled = true; }));
+
+    var moved = 0;
+    final failures = <String>[];
+    for (var index = 0; index < pending.length && !cancelled; index++) {
+      final video = pending[index];
+      final name = p.basename(video.videoPath!);
+      status.value = (index, null);
+      try {
+        final total = await File(video.videoPath!).length();
+        await HomePanelLibrary.moveVideo(video, folder,
+          cancelled: () => cancelled,
+          onProgress: (bytes) => status.value = (index, total == 0 ? null : bytes / total));
+        moved++;
+      } on MoveCancelled {
+        break;
+      } catch (e) {
+        AppLog.logE('Failed to move video $name: $e');
+        failures.add('$name: ${e is FileSystemException ? e.message.tr : e}');
+      }
+    }
+
+    done = true;
+    if (progress.isActive) navigator.removeRoute(progress);
+    _controller.cart.refresh();
+
+    if (moved > 0) await HelperToast.info('@length videos moved'.trParams({'length': '$moved'}));
+    if (cancelled) await HelperToast.warn('Move cancelled'.tr);
+    if (failures.isNotEmpty) await HelperToast.error('${'Failed to move:'.tr}\n${failures.join('\n')}');
+    if (moved > 0) await _controller.refreshVideoContent();
   }
 
   // ────────────────────────────────────────────────────────────────

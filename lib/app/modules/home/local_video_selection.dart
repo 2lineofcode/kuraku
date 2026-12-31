@@ -1,10 +1,8 @@
 import 'package:get/get.dart';
-import 'package:path/path.dart' as p;
 
 import '../../core/app_translations.dart';
 import '../../data/database/db_library.dart';
 import '../../data/database/db_videos.dart';
-import '../../data/models/library_entity.dart';
 import '../../data/models/videos_entity.dart';
 import '../../utils/helper_opener.dart';
 import '../../utils/helper_toast.dart';
@@ -61,32 +59,8 @@ mixin LocalVideoSelection {
 
   Future<void> applyFileMoves(Map<String, Videos> files, Map<String, String> paths, List<String> missing) async {
     if (paths.isEmpty && missing.isEmpty) return;
-    final libraries = await DBLibrary.getAll();
-    final roots = libraries.map((library) => library.rootFolder ?? '').where((root) => root.isNotEmpty).toList()
-      ..sort((a, b) => b.length.compareTo(a.length));
-    final moves = <Map<String, String>>[];
-    for (final entry in paths.entries) {
-      final existing = await DBVideos.getByVideoPath(entry.value);
-      if (existing != null && existing.id != files[entry.key]?.id) {
-        throw StateError('The destination is already in the library: @{value}'.trNamed({'value': '${entry.value}'}));
-      }
-      moves.add({
-        'oldPath': entry.key,
-        'newPath': entry.value,
-        'newRoot': roots.firstWhere((root) => p.isWithin(root, entry.value), orElse: () => p.dirname(entry.value)),
-      });
-    }
-    final snapshots = <Library>[];
-    for (final library in libraries) {
-      final previous = library.videos ?? <String>[];
-      final next = previous.where((path) => !paths.containsKey(path) && !missing.contains(path)).toSet();
-      next.addAll(moves.where((move) => move['newRoot'] == library.rootFolder).map((move) => move['newPath']!));
-      if (next.length == previous.length && next.containsAll(previous)) continue;
-      library.videos = next.toList();
-      library.totalVideo = next.length;
-      snapshots.add(library);
-    }
-    await DBLibrary.commitScan(snapshots, moves: moves);
+    final moves = await DBLibrary.applyFileMoves(
+      {for (final entry in files.entries) entry.key: entry.value.id}, paths, missing: missing);
     for (final move in moves) {
       final video = files[move['oldPath']]!;
       video.videoPath = move['newPath'];

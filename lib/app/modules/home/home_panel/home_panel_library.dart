@@ -24,6 +24,7 @@ import '../../../data/database/library_health_check.dart';
 import '../../../data/database/library_reconciler.dart';
 import '../../../data/database/library_recovery.dart';
 import '../../../data/database/library_relocation.dart';
+import '../../../utils/video_file_mover.dart';
 import '../../../data/models/library_entity.dart';
 import '../../../data/models/videos_entity.dart';
 import '../../../routes/app_pages.dart';
@@ -927,6 +928,36 @@ mixin HomePanelLibrary {
     });
     return change;
   }
+
+  /// Moves the video and its subtitles into [folder]. Queued so scans never see a half-done move.
+  static Future<void> moveVideo(Videos video, String folder,
+      {void Function(int bytes)? onProgress, bool Function()? cancelled}) => _queueLibraryChange(() async {
+    if (cancelled?.call() ?? false) throw MoveCancelled();
+    final from = video.videoPath!;
+    final to = p.join(folder, p.basename(from));
+    final existing = await DBVideos.getByVideoPath(to, includeHidden: true);
+    if (existing != null && existing.id != video.id) {
+      throw StateError('The destination is already in the library: @{value}'.trNamed({'value': to}));
+    }
+    final subtitles = await VideoFileMover.sidecarSubtitles(from);
+    await VideoFileMover.move(from, to, onProgress: onProgress, cancelled: cancelled);
+    try {
+      final moves = await DBLibrary.applyFileMoves({from: video.id}, {from: to});
+      video.videoPath = to;
+      video.rootPath = moves.single['newRoot'];
+    } catch (_) {
+      await VideoFileMover.move(to, from);
+      rethrow;
+    }
+    for (final subtitle in subtitles) {
+      try {
+        await VideoFileMover.move(subtitle, p.join(folder, p.basename(subtitle)));
+      } catch (e) {
+        AppLog.logW('Could not move subtitle $subtitle: $e');
+      }
+    }
+    libraryRevision.value++;
+  });
 
   static Future<void> relocateLibrary(LibraryRelocation preview) => _queueLibraryChange(() async {
     await preview.apply();

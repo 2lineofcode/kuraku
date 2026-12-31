@@ -9,6 +9,8 @@ import '../models/library_entity.dart';
 import '../models/videos_entity.dart';
 import '_init_db.dart';
 import 'db_videos.dart';
+import 'package:path/path.dart' as p;
+import '../../core/app_translations.dart';
 
 mixin DBLibrary {
   static Database get _db => Get.find<DBService>().dbMain;
@@ -41,6 +43,38 @@ mixin DBLibrary {
     final changed = await (executor ?? _db).update(_tableName, values, where: 'id = ?', whereArgs: [library.id]);
     if (changed == 0) throw StateError('Library no longer exists');
     library.updatedAt = now;
+  }
+
+  /// Records files that were moved (old path to new path) or disappeared.
+  static Future<List<Map<String, String>>> applyFileMoves(Map<String, String?> ids, Map<String, String> paths,
+      {List<String> missing = const []}) async {
+    final libraries = await getAll();
+    final roots = libraries.map((library) => library.rootFolder ?? '').where((root) => root.isNotEmpty).toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final moves = <Map<String, String>>[];
+    for (final entry in paths.entries) {
+      final existing = await DBVideos.getByVideoPath(entry.value);
+      if (existing != null && existing.id != ids[entry.key]) {
+        throw StateError('The destination is already in the library: @{value}'.trNamed({'value': entry.value}));
+      }
+      moves.add({
+        'oldPath': entry.key,
+        'newPath': entry.value,
+        'newRoot': roots.firstWhere((root) => p.isWithin(root, entry.value), orElse: () => p.dirname(entry.value)),
+      });
+    }
+    final snapshots = <Library>[];
+    for (final library in libraries) {
+      final previous = library.videos ?? <String>[];
+      final next = previous.where((path) => !paths.containsKey(path) && !missing.contains(path)).toSet();
+      next.addAll(moves.where((move) => move['newRoot'] == library.rootFolder).map((move) => move['newPath']!));
+      if (next.length == previous.length && next.containsAll(previous)) continue;
+      library.videos = next.toList();
+      library.totalVideo = next.length;
+      snapshots.add(library);
+    }
+    await commitScan(snapshots, moves: moves);
+    return moves;
   }
 
   static Future<int> commitScan(List<Library> snapshots, {
