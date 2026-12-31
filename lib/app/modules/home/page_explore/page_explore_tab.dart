@@ -471,7 +471,7 @@ class PageExploreTab with LocalVideoSelection {
     switch (name) {
       case 'New Release': return DBVideos.getAll(where: "video_code IS NOT NULL AND video_code != ''", orderBy: 'release_date DESC, updated_at DESC', limit: 50);
       case 'Favorite': return DBVideos.getAll(where: 'is_favorite = 1', orderBy: 'updated_at DESC');
-      case 'Most Watch': return DBVideos.getAll(where: 'view_count >= 3', orderBy: 'view_count DESC, updated_at DESC');
+      case 'Most Watch': return DBVideos.getMostWatched();
       case 'New Added': return DBVideos.getAll(orderBy: 'created_at DESC', limit: 50);
       case 'Never Watch': return DBVideos.getAll(where: 'view_count = 0', orderBy: 'updated_at DESC');
       case '🇮🇩 Sub Indonesia': return DBVideos.getAll(where: "video_code != '' AND (video_path LIKE '%-id%' OR video_path LIKE '%indo%')", orderBy: 'updated_at DESC');
@@ -832,7 +832,7 @@ class PageExploreTab with LocalVideoSelection {
     final cNewRelease = await DBVideos.getAll(where: "video_code IS NOT NULL AND video_code != ''", orderBy: 'release_date DESC, updated_at DESC', limit: 50);
     final cFavorite = await DBVideos.getAll(where: 'is_favorite = 1', orderBy: 'updated_at DESC');
     final cNewAdded = await DBVideos.getAll(orderBy: 'created_at DESC', limit: 50);
-    final cMostWatch = await DBVideos.getAll(where: 'view_count >= 3', orderBy: 'view_count DESC, updated_at DESC');
+    final cMostWatch = await DBVideos.getMostWatched();
     final cNeverWatch = await DBVideos.getAll(where: 'view_count = 0', orderBy: 'updated_at DESC');
     final cNonJav = await _getCustomVideos('🚫 Non Jav');
     final cSubId = await DBVideos.getAll(where: "video_code != '' AND (video_path LIKE '%-id%' OR video_path LIKE '%indo%')", orderBy: 'updated_at DESC');

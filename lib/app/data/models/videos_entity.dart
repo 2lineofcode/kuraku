@@ -13,6 +13,8 @@ class Videos {
   String? rootPath;
   String? videoPath;
   num? viewCount;
+  // Only filled by the Most Watch query, not stored in the videos table
+  int? watchedSeconds;
 
   // required
   String? id;

@@ -458,6 +458,18 @@ mixin DBVideos {
     return maps.isNotEmpty ? (maps.first['total'] as int? ?? 0) : 0;
   }
 
+  /// Videos ordered by total watch time. Under a minute is treated as an accidental open.
+  static Future<List<Videos>> getMostWatched({int? limit}) async {
+    final rows = await _db.rawQuery('''
+      SELECT v.*, w.watched_seconds FROM $_tableName v
+      JOIN (SELECT video_id, SUM(watched_seconds) AS watched_seconds FROM watch_session GROUP BY video_id) w ON w.video_id = v.id
+      WHERE v.is_deleted = 0 AND w.watched_seconds >= 60
+      ORDER BY w.watched_seconds DESC, v.view_count DESC
+      ${limit == null ? '' : 'LIMIT $limit'}
+    ''');
+    return rows.map((row) => Videos.fromJson(row)..watchedSeconds = row['watched_seconds'] as int).toList();
+  }
+
   static Future<void> updateViewCount(Videos video) async {
     var updated = false;
     await _db.transaction((txn) async {

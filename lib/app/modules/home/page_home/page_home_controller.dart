@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:get/get.dart';
@@ -6,6 +7,7 @@ import '../../../core/app_logging.dart';
 import '../../../core/app_pref.dart';
 import '../../../data/database/db_library.dart';
 import '../../../data/database/db_videos.dart';
+import '../../../data/database/db_watch_session.dart';
 import '../../../data/models/library_entity.dart';
 import '../../../data/models/videos_entity.dart';
 import '../../../utils/helper_toast.dart';
@@ -28,6 +30,7 @@ class PageHomeController extends GetxController with LocalVideoSelection {
 
   int _selectionRevision = 0;
   Worker? _selectionWorker;
+  Worker? _watchWorker;
   @override
   int get selectionRevision => _selectionRevision;
   @override
@@ -57,6 +60,7 @@ class PageHomeController extends GetxController with LocalVideoSelection {
   @override
   void onClose() {
     _selectionWorker?.dispose();
+    _watchWorker?.dispose();
     clearVideoSelection();
     super.onClose();
   }
@@ -67,6 +71,8 @@ class PageHomeController extends GetxController with LocalVideoSelection {
   @override
   Future<void> onInit() async {
     _selectionWorker = everAll([listNewRelease, listRecommendation, listTop10Watch, listFavorite, listNewAdded, listRandom, listNeverWatch, listOldest], (_) => clearVideoSelection());
+    // Sessions are saved every 15 seconds, so this only reloads after playback stops
+    _watchWorker = debounce(DBWatchSession.revision, (_) => unawaited(getListMostWatch()), time: const Duration(seconds: 16));
     super.onInit();
     await onRefresh();
   }
@@ -202,7 +208,7 @@ class PageHomeController extends GetxController with LocalVideoSelection {
 
   Future<void> getListMostWatch() async {
     clearVideoSelection();
-    listTop10Watch.value = await DBVideos.getAll(where: 'view_count >= 3', orderBy: 'view_count DESC, updated_at DESC', limit: 50);
+    listTop10Watch.value = await DBVideos.getMostWatched(limit: 50);
   }
 
   Future<void> getListFavorite() async {
