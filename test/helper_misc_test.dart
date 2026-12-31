@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuraku/app/utils/helper_misc.dart';
 import 'package:kuraku/env.g.dart';
@@ -102,5 +104,29 @@ void main() {
     expect('/Volumes/ABP-001-en/holiday.mp4'.isHasEnSub(), isFalse);
     expect('/Volumes/subindo/ABP-001.mp4'.isHasIdSub(), isFalse);
     expect('/Volumes/ABP-001-un/holiday.mp4'.isHasUncensored(), isFalse);
+  });
+
+  test('matches subtitle and uncensored markers as whole words', () {
+    expect('OKSN-197 Enak-enakan.mp4'.isHasEnSub(), isFalse);
+    expect('ABP-001-uniform.mp4'.isHasUncensored(), isFalse);
+    expect('ABP-001 window.mp4'.isHasIdSub(), isFalse);
+    expect('ABP-001-subs.mp4'.isHasEnSub(), isTrue);
+    expect('ABP-001-sub-indo.mp4'.isHasEnSub(), isFalse);
+    expect('ABP-001 subindo.mp4'.isHasIdSub(), isTrue);
+    expect('ABP-001 Reducing Mosaic.mp4'.isHasUncensored(), isTrue);
+    expect('ABP-001-LTX.mkv'.isLtx(), isTrue);
+    expect('ltx clip.mp4'.isLtx(), isTrue);
+  });
+
+  test('detects subtitle files next to the video', () async {
+    final folder = await Directory.systemTemp.createTemp('marker');
+    addTearDown(() => folder.delete(recursive: true));
+    final video = '${folder.path}/ABP-001.mkv';
+    expect(video.isHasIdSub(), isFalse);
+    await File('${folder.path}/ABP-001.id-2.srt').create();
+    await File('${folder.path}/ABP-0012.en.srt').create();
+    HelperMisc.clearSubtitleFileCache();
+    expect(video.isHasIdSub(), isTrue);
+    expect(video.isHasEnSub(), isFalse);
   });
 }

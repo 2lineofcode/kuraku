@@ -16,6 +16,7 @@ import '../../../utils/helper.dart';
 import '../../widgets/widget_screenshot_source.dart';
 import '../../widgets/widget_search_tab_bar.dart';
 import '../../widgets/widget_title_translation.dart';
+import '../../widgets/widget_video_markers.dart';
 import '../../widgets/widgets.dart';
 import '../home_controller.dart';
 import '../home_panel/home_panel_library.dart';
@@ -600,35 +601,8 @@ class PageExploreTabView extends StatelessWidget {
             fitUrl: BoxFit.fitWidth,
           ),
 
-          // sub id?
-          if (video.videoPath?.isHasIdSub() == true) ...[
-            Container(
-              color: Vx.blue600.withAlpha(200),
-              child: HStack([
-                const HugeIcon(icon: HugeIcons.strokeRoundedClosedCaption, size: AppStyle.smallIconSize).tooltip('ID Sub'.tr),
-              ]).p4(),
-            ).cornerRadius(8).p2().positioned(right: 0, top: 0),
-          ],
-
-           // sub en?
-          if (video.videoPath?.isHasEnSub() == true) ...[
-            Container(
-              color: Vx.purple600.withAlpha(200),
-              child: HStack([
-                const HugeIcon(icon: HugeIcons.strokeRoundedClosedCaption, size: AppStyle.smallIconSize).tooltip('EN Sub'.tr),
-              ]).p4(),
-            ).cornerRadius(8).p2().positioned(right: 0, top: 0),
-          ],
-
-          // reduce mosaic?
-          if (video.videoPath?.isHasUncensored() == true) ...[
-            Container(
-              color: Vx.red600.withAlpha(200),
-              child: HStack([
-                const HugeIcon(icon: HugeIcons.strokeRoundedFilm01, size: AppStyle.smallIconSize).tooltip('Reduce Mosaic'.tr),
-              ]).p4(),
-            ).cornerRadius(8).p2().positioned(right: 0, top: 0),
-          ],
+          // Subtitle, mosaic and LTX markers
+          Positioned(top: 0, right: 0, child: VideoMarkerBadges(video.videoPath ?? '')),
 
           // Release date
           if (showReleaseDate) ...[

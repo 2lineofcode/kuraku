@@ -5,6 +5,8 @@ import 'package:html/parser.dart' as html;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'helper_misc.dart';
+
 class SubtitleCatResult {
   const SubtitleCatResult({required this.title, required this.url, required this.details});
 
@@ -61,6 +63,7 @@ class SubtitleCat {
       file = File(p.join(folder, '$name.$language-$copy.srt'));
     }
     await file.writeAsBytes(bytes, flush: true);
+    HelperMisc.clearSubtitleFileCache();
     return file.path;
   }
 

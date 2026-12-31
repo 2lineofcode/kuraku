@@ -408,6 +408,8 @@ mixin HomePanelPlaylist {
                         'EN'.text.blue400.size(11).make().pSymmetric(h: 4).color(AppColor.black170).cornerRadius(4),
                       if (video.videoPath?.isHasIdSub() == true)
                         'ID'.text.blue400.size(11).make().pSymmetric(h: 4).color(AppColor.black170).cornerRadius(4),
+                      if (video.videoPath?.isLtx() == true)
+                        'LTX'.text.teal400.size(11).make().pSymmetric(h: 4).color(AppColor.black170).cornerRadius(4),
                     ])),
                   ]).pOnly(right: 12),
                   VStack([

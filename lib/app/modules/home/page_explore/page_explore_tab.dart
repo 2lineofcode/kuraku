@@ -467,6 +467,11 @@ class PageExploreTab with LocalVideoSelection {
     _ => Future.value(0),
   };
 
+  Future<List<Videos>> _getMarkedVideos(bool Function(String path) isMarked) async {
+    final videos = await DBVideos.getAll(where: "video_code != ''", orderBy: 'updated_at DESC');
+    return videos.where((video) => isMarked(video.videoPath ?? '')).toList();
+  }
+
   Future<List<Videos>> _getCustomVideos(String? name) {
     switch (name) {
       case 'New Release': return DBVideos.getAll(where: "video_code IS NOT NULL AND video_code != ''", orderBy: 'release_date DESC, updated_at DESC', limit: 50);
@@ -474,9 +479,9 @@ class PageExploreTab with LocalVideoSelection {
       case 'Most Watch': return DBVideos.getMostWatched();
       case 'New Added': return DBVideos.getAll(orderBy: 'created_at DESC', limit: 50);
       case 'Never Watch': return DBVideos.getAll(where: 'view_count = 0', orderBy: 'updated_at DESC');
-      case '🇮🇩 Sub Indonesia': return DBVideos.getAll(where: "video_code != '' AND (video_path LIKE '%-id%' OR video_path LIKE '%indo%')", orderBy: 'updated_at DESC');
-      case '🇬🇧 Sub English': return DBVideos.getAll(where: "video_code != '' AND (video_path LIKE '%-en%' OR video_path LIKE '%-sub%')", orderBy: 'updated_at DESC');
-      case '✨ Reduce Mosaic': return DBVideos.getAll(where: "video_code != '' AND (video_path LIKE '%-un%' OR video_path LIKE '%-rm%' OR video_path LIKE '%reducing mosaic%')", orderBy: 'updated_at DESC');
+      case '🇮🇩 Sub Indonesia': return _getMarkedVideos((path) => path.isHasIdSub());
+      case '🇬🇧 Sub English': return _getMarkedVideos((path) => path.isHasEnSub());
+      case '✨ Reduce Mosaic': return _getMarkedVideos((path) => path.isHasUncensored());
       case '🚫 Non Jav': return DBVideos.getAll(where: "release_date IS NULL OR TRIM(release_date) = ''", orderBy: 'updated_at DESC');
       case '💿 FHD': return DBVideos.getAll(where: "video_code IS NOT NULL AND video_code != '' AND quality = '1920x1080'", orderBy: 'updated_at DESC');
       case '📺 HD': return DBVideos.getAll(where: "video_code IS NOT NULL AND video_code != '' AND quality != '1920x1080'", orderBy: 'updated_at DESC');
@@ -835,9 +840,9 @@ class PageExploreTab with LocalVideoSelection {
     final cMostWatch = await DBVideos.getMostWatched();
     final cNeverWatch = await DBVideos.getAll(where: 'view_count = 0', orderBy: 'updated_at DESC');
     final cNonJav = await _getCustomVideos('🚫 Non Jav');
-    final cSubId = await DBVideos.getAll(where: "video_code != '' AND (video_path LIKE '%-id%' OR video_path LIKE '%indo%')", orderBy: 'updated_at DESC');
-    final cSubEn = await DBVideos.getAll(where: "video_code != '' AND (video_path LIKE '%-en%' OR video_path LIKE '%-sub%')", orderBy: 'updated_at DESC');
-    final cRM = await DBVideos.getAll(where: "video_code != '' AND (video_path LIKE '%-un%' OR video_path LIKE '%-rm%' OR video_path LIKE '%reducing mosaic%')", orderBy: 'updated_at DESC');
+    final cSubId = await _getCustomVideos('🇮🇩 Sub Indonesia');
+    final cSubEn = await _getCustomVideos('🇬🇧 Sub English');
+    final cRM = await _getCustomVideos('✨ Reduce Mosaic');
     final cHD = await DBVideos.getAll(where: "video_code != '' AND (quality != '1920x1080')", orderBy: 'updated_at DESC');
     final cFHD = await DBVideos.getAll(where: "video_code != '' AND (quality = '1920x1080')", orderBy: 'updated_at DESC');
 

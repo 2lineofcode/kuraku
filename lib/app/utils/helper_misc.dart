@@ -9,6 +9,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
 
 import '../../env.g.dart';
 import '../core/app_translations.dart';
@@ -118,6 +119,38 @@ mixin HelperMisc {
       return formattedParts.join(' ');
     }
   }
+
+  // Cards rebuild often, so each folder is listed at most once per 15 seconds.
+  static final _subtitleFolders = <String, ({DateTime at, List<String> names})>{};
+
+  static void clearSubtitleFileCache() => _subtitleFolders.clear();
+
+  /// Whether `video.<language>.srt` (or a numbered copy) sits next to the video.
+  static bool hasSubtitleFile(String videoPath, List<String> languages) {
+    if (!p.isAbsolute(videoPath)) return false;
+    final folder = p.dirname(videoPath);
+    var cached = _subtitleFolders[folder];
+    if (cached == null || DateTime.now().difference(cached.at) > const Duration(seconds: 15)) {
+      var names = const <String>[];
+      try {
+        names = [
+          for (final file in Directory(folder).listSync())
+            if (_subtitleFile.hasMatch(file.path.toLowerCase())) p.basename(file.path).toLowerCase(),
+        ];
+      } on FileSystemException {
+        // missing folder or unplugged drive
+      }
+      cached = _subtitleFolders[folder] = (at: DateTime.now(), names: names);
+    }
+    final stem = '${p.basenameWithoutExtension(videoPath).toLowerCase()}.';
+    return cached.names.any((name) {
+      if (!name.startsWith(stem)) return false;
+      final suffix = _subtitleFile.matchAsPrefix(name, stem.length - 1);
+      return languages.contains(suffix?.group(1));
+    });
+  }
+
+  static final _subtitleFile = RegExp(r'(?:\.([a-z]{2,3})(?:-\d+)?)?\.(?:srt|vtt|ass|ssa)$');
 
   static String formatWatchTime(int seconds) {
     final duration = Duration(seconds: seconds);
@@ -286,32 +319,31 @@ mixin _KurakuExtension {
     return '.../${segments.join('/')}';
   }
 
+  // Markers must be whole words, so "-uniform" is not "-un" and "-enak" is not "-en".
+  static final _enMarker = RegExp(r'-(en|eng|engsub)(?![a-z])');
+  static final _genericSubMarker = RegExp(r'-subs?(?![a-z])');
+  static final _idMarker = RegExp(r'-id(?![a-z])|(?<![a-z])(sub)?indo(nesian?)?(?![a-z])');
+  static final _uncensoredMarker = RegExp(r'-(un|rm|uncen|uncensored)(?![a-z])|reduc(e|ing)[ ._-]?mosaic');
+
+  /// File name in lower case, or empty when it has no video code.
+  static String __markedName(String filepath) {
+    final filename = filepath.getFileName().toLowerCase();
+    return filename.getVideoCode() == '' ? '' : filename;
+  }
+
   static bool __isHasEnSub(String filepath) {
-    final filename = filepath.getFileName().toLowerCase();
-    if (filename.getVideoCode() == '') return false;
-
-    final detect = ['-en', '-sub'];
-    for (final d in detect) if (filename.contains(d)) return true;
-    return false;
+    final filename = __markedName(filepath);
+    // A bare "-sub" counts as English unless the name says Indonesian.
+    return _enMarker.hasMatch(filename) || (_genericSubMarker.hasMatch(filename) && !_idMarker.hasMatch(filename))
+        || HelperMisc.hasSubtitleFile(filepath, const ['en', 'eng']);
   }
 
-  static bool __isHasIdSub(String filepath) {
-    final filename = filepath.getFileName().toLowerCase();
-    if (filename.getVideoCode() == '') return false;
+  static bool __isHasIdSub(String filepath) =>
+      _idMarker.hasMatch(__markedName(filepath)) || HelperMisc.hasSubtitleFile(filepath, const ['id', 'ind']);
 
-    final detect = ['-id', 'indo'];
-    for (final d in detect) if (filename.contains(d)) return true;
-    return false;
-  }
+  static bool __isHasUncensored(String filepath) => _uncensoredMarker.hasMatch(__markedName(filepath));
 
-  static bool __isHasUncensored(String filepath) {
-    final filename = filepath.getFileName().toLowerCase();
-    if (filename.getVideoCode() == '') return false;
-
-    final detect = ['-un', '-rm', 'reducing mosaic'];
-    for (final d in detect) if (filename.contains(d)) return true;
-    return false;
-  }
+  static bool __isLtx(String filepath) => filepath.getFileName().toLowerCase().contains('ltx');
 }
 
 
@@ -346,6 +378,7 @@ extension KurakuExtString on String {
   bool isHasEnSub() => _KurakuExtension.__isHasEnSub(this);
   bool isHasIdSub() => _KurakuExtension.__isHasIdSub(this);
   bool isHasUncensored() => _KurakuExtension.__isHasUncensored(this);
+  bool isLtx() => _KurakuExtension.__isLtx(this);
 }
 
 extension KurakuExtDateTime on DateTime {

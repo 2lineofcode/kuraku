@@ -1071,6 +1071,7 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
                               if (item.videoPath?.isHasUncensored() == true) 'RM',
                               if (item.videoPath?.isHasEnSub() == true) 'EN',
                               if (item.videoPath?.isHasIdSub() == true) 'ID',
+                              if (item.videoPath?.isLtx() == true) 'LTX',
                             ].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 8),
