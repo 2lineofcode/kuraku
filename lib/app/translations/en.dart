@@ -1476,6 +1476,8 @@ const englishTranslations = <String, String>{
   'Disable PIN lock': 'Disable PIN lock',
   'Set PIN': 'Set PIN',
   'Change PIN': 'Change PIN',
+  'Lock now': 'Lock now',
+  'To unlock, press ⌘ + ⌥ + X on the lock screen, then enter your PIN.': 'To unlock, press ⌘ + ⌥ + X on the lock screen, then enter your PIN.',
   'Enter your PIN to continue.': 'Enter your PIN to continue.',
   'Current PIN': 'Current PIN',
   'New PIN (4–8 digits)': 'New PIN (4–8 digits)',

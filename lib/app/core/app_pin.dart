@@ -16,6 +16,7 @@ import '../modules/standalone_player/standalone_player_view.dart';
 import '../modules/widgets/widget_controls.dart';
 import '../modules/widgets/widget_style.dart';
 import '../modules/widgets/widget_surfaces.dart';
+import 'app_logging.dart';
 import 'app_pref.dart';
 import 'app_scroll_behavior.dart';
 import 'app_setting.dart';
@@ -36,6 +37,9 @@ class AppPinGate extends StatefulWidget {
     gate._scheduleVideoOpen();
   }
 
+  static Future<void> lockNow(BuildContext context) async =>
+      context.findAncestorStateOfType<_AppPinGateState>()?._lockNow();
+
   @override
   State<AppPinGate> createState() => _AppPinGateState();
 }
@@ -49,6 +53,8 @@ class _AppPinGateState extends State<AppPinGate> with WindowListener {
   bool _videoOpenScheduled = false;
   bool _openingFiles = false;
   bool _returningToLibrary = false;
+  bool _locking = false;
+  Rect? _unlockedBounds;
   NavigatorState? _libraryNavigator;
   StandalonePlayerController? _player;
   AppLifecycleListener? _lifecycle;
@@ -99,35 +105,133 @@ class _AppPinGateState extends State<AppPinGate> with WindowListener {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  StandalonePlayerController? _showLibraryPlayer() {
+  // Covers the library with the startup disguise while keeping its state alive underneath.
+  // The window may only be small while the library is fully covered, otherwise its layout overflows.
+  Future<void> _lockNow() async {
+    if (_locking || !_unlocked || _closing || _player != null || !AppPref.getAppPinEnabled()) return;
+    if (_libraryNavigator?.mounted != true) return;
+    _locking = true;
+    try {
+      await Overlayment.dismissAll();
+      await Get.find<AppSettingService>().disableHotkey();
+    } catch (e) {
+      AppLog.logW('Could not prepare the lock screen: $e');
+    }
+    if (!mounted || _closing || _showLibraryPlayer(locked: true) == null) {
+      _locking = false;
+      return;
+    }
+    await _waitForLayout();
+    if (mounted && !_closing) await _shrinkWindow();
+  }
+
+  Future<void> _waitForLayout() async {
+    await WidgetsBinding.instance.endOfFrame;
+    await WidgetsBinding.instance.endOfFrame;
+  }
+
+  Future<void> _shrinkWindow() async {
+    try {
+      if (await _window.isFullScreen()) return;
+      _unlockedBounds = await _window.getBounds();
+      await _window.setMinimumSize(const Size(560, 450));
+      await Get.find<AppSettingService>().setupStandaloneHomeWindow();
+    } catch (e) {
+      AppLog.logW('Could not shrink the lock screen window: $e');
+    }
+  }
+
+  Future<void> _restoreWindow() async {
+    final bounds = _unlockedBounds;
+    if (bounds == null) return;
+    _unlockedBounds = null;
+    try {
+      await Get.find<AppSettingService>().setupLibraryWindow();
+      await _window.setBounds(bounds);
+    } catch (e) {
+      AppLog.logW('Could not restore the library window: $e');
+    }
+    await _waitForLayout();
+  }
+
+  Future<void> _restoreLibrary() async {
+    try {
+      await Get.find<AppSettingService>().setupHotkey();
+    } catch (e) {
+      AppLog.logW('Could not restore the library after unlocking: $e');
+    }
+  }
+
+  Future<void> _unlockLibrary(BuildContext context, Route<void> route) async {
+    final player = _player;
+    if (_dialogOpen || _closing || player == null) return;
+    _dialogOpen = true;
+    try {
+      final unlocked = await showDialog<bool>(
+        context: context,
+        builder: (context) => AppPinForm(
+          unlock: true,
+          onSuccess: () => Navigator.of(context).pop(true),
+        ),
+      ) == true;
+      if (!unlocked || !mounted || _closing) return;
+      await Overlayment.dismissAll();
+      await player.exitFullscreen();
+      final navigator = route.navigator;
+      if (!mounted || _closing || navigator == null || player.isFullScreen.value) return;
+      _returningToLibrary = true;
+      await _restoreWindow();
+      if (!mounted || _closing || !navigator.mounted) return;
+      navigator.popUntil((current) => current == route);
+      navigator.pop();
+    } finally {
+      _dialogOpen = false;
+    }
+  }
+
+  StandalonePlayerController? _showLibraryPlayer({bool locked = false}) {
     final navigator = _libraryNavigator;
     if (navigator == null || !navigator.mounted) return null;
     if (Get.isRegistered<PlayerController>()) {
       final libraryPlayer = Get.find<PlayerController>();
       if (libraryPlayer.isPlaying.value) unawaited(libraryPlayer.togglePlayPause());
     }
-    late final MaterialPageRoute<void> route;
+    late final PageRoute<void> route;
     void returnToLibrary() {
       if (!route.isCurrent) return;
       _returningToLibrary = true;
       navigator.pop();
     }
-    final player = Get.put(StandalonePlayerController(onStopped: returnToLibrary), permanent: true);
+    final player = Get.put(StandalonePlayerController(onStopped: locked ? null : returnToLibrary), permanent: true);
     _player = player;
-    route = MaterialPageRoute<void>(
-      builder: (_) => CallbackShortcuts(
-        bindings: {const AppShortcut(LogicalKeyboardKey.keyO): player.pickVideos},
+    Widget page(BuildContext context) => PopScope(
+      canPop: !locked,
+      child: CallbackShortcuts(
+        bindings: {
+          if (locked) const AppShortcut(LogicalKeyboardKey.keyX, alt: true): () => _unlockLibrary(context, route),
+          const AppShortcut(LogicalKeyboardKey.keyO): player.pickVideos,
+        },
         child: Focus(autofocus: true, child: StandalonePlayerDropTarget(
           controller: player,
-          child: StandalonePlayerView(controller: player, onOpenLibrary: returnToLibrary),
+          child: StandalonePlayerView(controller: player, onOpenLibrary: locked ? null : returnToLibrary),
         )),
       ),
     );
+    // No transition, so the library is covered before the window shrinks
+    route = locked
+        ? PageRouteBuilder<void>(
+            pageBuilder: (context, _, _) => page(context),
+            transitionDuration: Duration.zero,
+            reverseTransitionDuration: Duration.zero,
+          )
+        : MaterialPageRoute<void>(builder: page);
     unawaited(navigator.push(route).then((_) async {
       _returningToLibrary = true;
       await route.completed;
       await _releasePlayer();
+      if (locked && mounted && !_closing) await _restoreLibrary();
       _returningToLibrary = false;
+      _locking = false;
       _scheduleVideoOpen();
     }));
     return player;

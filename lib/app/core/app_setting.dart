@@ -249,6 +249,12 @@ class AppSettingService extends GetxService {
     super.onClose();
   }
 
+  Future<void> disableHotkey() async {
+    HardwareKeyboard.instance.removeHandler(_handleKeyboardShortcutsShortcut);
+    HardwareKeyboard.instance.removeHandler(_handleSearchShortcut);
+    await hotKeyManager.unregisterAll();
+  }
+
   Future<void> setupHotkey() async {
     HardwareKeyboard.instance.removeHandler(_handleKeyboardShortcutsShortcut);
     HardwareKeyboard.instance.removeHandler(_handleSearchShortcut);

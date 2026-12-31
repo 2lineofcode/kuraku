@@ -1476,6 +1476,8 @@ const indonesianTranslations = <String, String>{
   'Disable PIN lock': 'Nonaktifkan kunci PIN',
   'Set PIN': 'Buat PIN',
   'Change PIN': 'Ganti PIN',
+  'Lock now': 'Kunci sekarang',
+  'To unlock, press ⌘ + ⌥ + X on the lock screen, then enter your PIN.': 'Untuk membuka, tekan ⌘ + ⌥ + X di layar kunci, lalu masukkan PIN.',
   'Enter your PIN to continue.': 'Masukkan PIN untuk melanjutkan.',
   'Current PIN': 'PIN saat ini',
   'New PIN (4–8 digits)': 'PIN baru (4–8 digit)',

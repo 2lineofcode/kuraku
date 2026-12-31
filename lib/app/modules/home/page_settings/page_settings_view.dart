@@ -11,6 +11,7 @@ import 'package:hugeicons/hugeicons.dart';
 
 import '../../../core/app_color.dart';
 import '../../../core/app_pin.dart';
+import '../../../core/app_shortcut.dart';
 import '../../../core/app_pref.dart';
 import '../../../core/app_translations.dart';
 import '../../../core/mac_video_files.dart';
@@ -306,8 +307,12 @@ class PageSettingsView extends GetView<PageSettingsController> {
     ))),
     Obx(() => controller.appPinEnabled.value ? _settingRow('PIN'.tr, Align(
       alignment: Alignment.centerRight,
-      child: AppButton(onPressed: _editPin, child: Text('Change PIN'.tr)),
-    )) : const SizedBox.shrink()),
+      child: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: [
+        AppButton(onPressed: () => AppPinGate.lockNow(Get.context!), child: Text('Lock now'.tr)),
+        AppButton(onPressed: _editPin, child: Text('Change PIN'.tr)),
+      ]),
+    ), description: AppShortcut.label('To unlock, press ⌘ + ⌥ + X on the lock screen, then enter your PIN.'.tr))
+        : const SizedBox.shrink()),
   ]);
 
   Future<void> _editPin({bool disable = false}) async {
