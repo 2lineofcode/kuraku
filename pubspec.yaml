@@ -1,7 +1,7 @@
 name: kuraku
 description: "A Desktop app for managing a personal video library."
 publish_to: "none"
-version: 1.0.6+20261216.128
+version: 1.0.6+20261216.129
 
 environment:
   sdk: ^3.14.0

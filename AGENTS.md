@@ -6,6 +6,7 @@ This file provides guidance to agents when working with code in this repository.
 
 - Always respond in Bahasa Indonesia (Casual/Santai)
 - Keep technical terms in English, don't force weird Indonesian translations
+- Report the estimated completion percentage to the user every minute until the task is complete, even if the percentage hasn't changed.
 
 ### **Code Style**
 
