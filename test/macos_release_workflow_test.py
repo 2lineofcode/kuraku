@@ -16,8 +16,11 @@ def test_build_events():
         build_steps = 0
         for step in steps:
             condition = re.search(r'^        if: (.+)$', step, re.M)
-            if step.startswith(('name: Analyze', 'name: Test')):
+            if step.startswith(('name: Analyze', 'name: Test release validation')):
                 assert condition is None, (platform, step)
+            elif step.startswith('name: Test'):
+                # Releases skip tests; they already run on pushes to main and pull requests.
+                assert condition and condition.group(1) == "github.ref_type != 'tag'", (platform, step)
             if not any(marker in step for marker in [
                 'flutter build ', 'name: Package DMG', 'actions/upload-artifact@',
                 'tool/linux_smoke_test.py', 'tool/windows_smoke_test.py',
