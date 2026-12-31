@@ -677,12 +677,12 @@ void main() {
     expect(Overlayment.count, 1);
     await rotateWithShortcuts();
     final brightnessSlider = find.descendant(
-      of: find.ancestor(of: find.text('Brightness'), matching: find.byType(Column)).first,
+      of: find.ancestor(of: find.text('Brightness'), matching: find.byType(Row)).first,
       matching: find.byType(Slider),
     );
     expect(tester.widget<CupertinoButton>(find.widgetWithText(CupertinoButton, 'Load preset')).onPressed, isNull);
     expect(find.text('Flat').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('Cinematic'));
+    await tester.tap(find.text('Vivid'));
     await tester.pumpAndSettle();
     expect(tester.widget<Slider>(brightnessSlider).value, double.parse(native.properties['brightness']!));
     await tester.drag(brightnessSlider, const Offset(40, 0));

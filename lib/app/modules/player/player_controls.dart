@@ -18,6 +18,7 @@ import '../../core/app_shortcut.dart';
 import '../../core/app_translations.dart';
 import '../../utils/helper.dart';
 import '../home/home_panel/home_panel_relapse.dart';
+import '../widgets/player_adjustments.dart';
 import '../widgets/player_menu.dart';
 import '../widgets/player_subtitles.dart';
 import '../widgets/widget_style.dart';
@@ -83,15 +84,15 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
   bool _savingPreset = false;
   String _presetNotice = '';
   static const List<String> _videoPresetNames = [
-    'Cinematic',
+    'Normal',
+    'Natural',
     'Vivid',
-    'Noir',
-    'Warm',
-    'Cool',
-    'Soft',
     'Punch',
+    'Bright',
+    'Soft',
     'Night',
     'Flat',
+    'Noir',
   ];
 
   @override
@@ -690,6 +691,7 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
     ValueChanged<double>? onChanged,
     ValueChanged<double>? onChangeStart,
     ValueChanged<double>? onChangeEnd,
+    double horizontalPadding = 22,
   }) => SliderTheme(
     data: SliderThemeData(
       trackHeight: 2,
@@ -706,7 +708,7 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
       showValueIndicator: ShowValueIndicator.never,
     ),
     child: Slider(
-      padding: const EdgeInsets.symmetric(horizontal: 22),
+      padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
       value: value, min: min, max: max,
       secondaryTrackValue: secondaryTrackValue,
       onChanged: onChanged, onChangeStart: onChangeStart, onChangeEnd: onChangeEnd,
@@ -914,14 +916,14 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
     final changing = controller.isVr360Changing.value;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        CupertinoSwitch(value: enabled, onChanged: changing ? null : (value) async {
+        'VR'.text.white.size(12).make().expand(),
+        if (enabled) _buildControlIcon(icon: CupertinoIcons.scope, size: 16, tooltip: 'Recenter'.tr, onTap: controller.resetVrView),
+        PlayerAdjustmentSwitch(value: enabled, onChanged: changing ? null : (value) async {
           await controller.setVr360Enabled(value);
           if (!mounted) return;
           if (controller.isVr360Enabled.value != value) _showInfo('VR unavailable'.tr);
           _showControls();
         }),
-        'VR'.text.white.size(12).make().pOnly(left: 8).expand(),
-        if (enabled) _buildControlIcon(icon: CupertinoIcons.scope, size: 16, tooltip: 'Recenter'.tr, onTap: controller.resetVrView),
       ]),
       if (enabled) IgnorePointer(ignoring: changing, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const SizedBox(height: 4),
@@ -947,7 +949,7 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
         Row(children: [
           Tooltip(message: 'Zoom out'.tr, child: const Icon(CupertinoIcons.zoom_out, color: Colors.white70, size: 16)),
           Expanded(child: Semantics(label: 'VR zoom'.tr, child: _buildCompactSlider(min: 40, max: 120, value: 160 - controller.vrFieldOfView.value,
-            onChanged: (value) => controller.setVrFieldOfView(160 - value)))),
+            horizontalPadding: 8, onChanged: (value) => controller.setVrFieldOfView(160 - value)))),
           Tooltip(message: 'Zoom in'.tr, child: const Icon(CupertinoIcons.zoom_in, color: Colors.white70, size: 16)),
         ]),
       ])),
@@ -955,144 +957,149 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
   });
 
   Widget _buildVideoAdjustmentsPopup() {
-    return SingleChildScrollView(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Text('Adjustments'.tr, style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)).expand(),
-
-                _buildControlIcon(icon: CupertinoIcons.arrow_clockwise, size: 16, tooltip: 'Reset'.tr, onTap: _resetVideoAdjustments),
-
-                _buildControlIcon(icon: CupertinoIcons.xmark, size: 16, tooltip: 'Close'.tr, onTap: _toggleVideoAdjustments),
-
-              ],
-            ),
-            const SizedBox(height: 4),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final name in _videoPresetNames) _buildPresetChip(name),
-            ]),
-            const SizedBox(height: 12),
-            Row(children: [
-              Expanded(child: CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                minimumSize: const Size(32, 32), color: Colors.white.withValues(alpha: .12),
-                onPressed: _savingPreset ? null : _saveCurrentCustomPreset,
-                child: Text((_hasSavedCustomPreset ? 'Update preset' : 'Save preset').tr,
-                  style: const TextStyle(fontSize: 12, color: Colors.white)),
-              )),
-              const SizedBox(width: 8),
-              Expanded(child: CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                minimumSize: const Size(32, 32), color: Colors.white.withValues(alpha: .12),
-                onPressed: !_hasSavedCustomPreset || _savingPreset ? null : () => _applyVideoAdjustmentPreset('Saved'),
-                child: Text('Load preset'.tr, style: TextStyle(fontSize: 12,
-                  color: _hasSavedCustomPreset ? Colors.white : Colors.white38)),
-              )),
-            ]),
-            if (_presetNotice.isNotEmpty) Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(_presetNotice.tr, style: const TextStyle(fontSize: 11, color: Colors.white70)),
-            ),
-            const SizedBox(height: 16),
-            _buildAdjustmentSlider('Brightness'.tr, _brightness, -100, 100, (v) async {
-              _setAdjustmentState(() {
-                _brightness = v;
-                _activeAdjustmentPreset = 'Custom';
-                _presetNotice = '';
-              });
-              final p = widget.controller.player.platform;
-              if (p is NativePlayer) await p.setProperty('brightness', v.toStringAsFixed(0));
-            }),
-            _buildAdjustmentSlider('Contrast'.tr, _contrast, -100, 100, (v) async {
-              _setAdjustmentState(() {
-                _contrast = v;
-                _activeAdjustmentPreset = 'Custom';
-                _presetNotice = '';
-              });
-              final p = widget.controller.player.platform;
-              if (p is NativePlayer) await p.setProperty('contrast', v.toStringAsFixed(0));
-            }),
-            _buildAdjustmentSlider('Saturation'.tr, _saturation, -100, 100, (v) async {
-              _setAdjustmentState(() {
-                _saturation = v;
-                _activeAdjustmentPreset = 'Custom';
-                _presetNotice = '';
-              });
-              final p = widget.controller.player.platform;
-              if (p is NativePlayer) await p.setProperty('saturation', v.toStringAsFixed(0));
-            }),
-            _buildAdjustmentSlider('Hue'.tr, _hue, -180, 180, (v) async {
-              _setAdjustmentState(() {
-                _hue = v;
-                _activeAdjustmentPreset = 'Custom';
-                _presetNotice = '';
-              });
-              final p = widget.controller.player.platform;
-              if (p is NativePlayer) await p.setProperty('hue', v.toStringAsFixed(0));
-            }),
-            _buildAdjustmentSlider('Gamma'.tr, _gamma, -100, 100, (v) async {
-              _setAdjustmentState(() {
-                _gamma = v;
-                _activeAdjustmentPreset = 'Custom';
-                _presetNotice = '';
-              });
-              final p = widget.controller.player.platform;
-              if (p is NativePlayer) await p.setProperty('gamma', v.toStringAsFixed(0));
-            }),
-
-            Divider(color: Colors.white30).pOnly(bottom: 8),
-
-            HStack([
-              Obx(
-                () => CupertinoSwitch(
-                  value: widget.controller.isAudioNormalizationEnabled.value,
-                  onChanged: (value) async {
-                    final enabled = value;
-                    await widget.controller.applyAudioNormalization(enabled: enabled);
-                    final active = widget.controller.isAudioNormalizationEnabled.value;
-                    if (enabled && !active) {
-                      _showInfo('Audio normalization unsupported'.tr);
-                    } else {
-                      _showInfo(active ? 'Audio normalization on'.tr : 'Audio normalization off'.tr);
-                    }
-                    _showControls();
-                  },
-                ),
-              ),
-              'Audio Normalization'.tr.text.white.size(12).make().pOnly(left: 8).expand(),
-            ]),
-            const SizedBox(height: 8),
-            _buildVrControls(),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Text('Rotation'.tr, style: TextStyle(color: Colors.white, fontSize: 12)).expand(),
-                _buildControlIcon(icon: CupertinoIcons.rotate_left, size: 16, tooltip: 'Rotate left 90°'.tr, onTap: () => _rotateVideo(clockwise: false)),
-                _buildControlIcon(icon: CupertinoIcons.rotate_right, size: 16, tooltip: 'Rotate right 90°'.tr, onTap: () => _rotateVideo(clockwise: true)),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                'Flip Horizontal'.tr.text.white.size(12).make().expand(),
-                Obx(() => Semantics(
-                  label: 'Flip Horizontal'.tr,
-                  child: CupertinoSwitch(
-                    value: widget.controller.horizontalFlip.isEnabled.value,
-                    onChanged: widget.controller.horizontalFlip.isChanging.value || widget.controller.player.platform is! NativePlayer
-                        ? null : _setVideoFlipped,
-                  ),
-                )),
-              ],
-            ),
-          ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 6, 0),
+          child: Row(
+            children: [
+              Text('Adjustments'.tr, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)).expand(),
+              _buildControlIcon(icon: CupertinoIcons.arrow_clockwise, size: 16, tooltip: 'Reset'.tr, onTap: _resetVideoAdjustments),
+              _buildControlIcon(icon: CupertinoIcons.xmark, size: 16, tooltip: 'Close'.tr, onTap: _toggleVideoAdjustments),
+            ],
+          ),
         ),
-      ),
+        Flexible(child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PlayerAdjustmentSection(title: 'Presets'.tr, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                PlayerPresetGrid(children: [
+                  for (final name in _videoPresetNames) _buildPresetChip(name),
+                ]),
+                const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  minimumSize: const Size(32, 32), color: Colors.white.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(8),
+                  onPressed: _savingPreset ? null : _saveCurrentCustomPreset,
+                  child: Text((_hasSavedCustomPreset ? 'Update preset' : 'Save preset').tr,
+                    style: const TextStyle(fontSize: 12, color: Colors.white)),
+                )),
+                const SizedBox(width: 8),
+                Expanded(child: CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  minimumSize: const Size(32, 32), color: Colors.white.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(8),
+                  onPressed: !_hasSavedCustomPreset || _savingPreset ? null : () => _applyVideoAdjustmentPreset('Saved'),
+                  child: Text('Load preset'.tr, style: TextStyle(fontSize: 12,
+                    color: _hasSavedCustomPreset ? Colors.white : Colors.white38)),
+                )),
+              ]),
+              if (_presetNotice.isNotEmpty) Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_presetNotice.tr, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+              ),
+              ])),
+              PlayerAdjustmentSection(title: 'Picture'.tr, child: Column(children: [
+                _buildAdjustmentSlider('Brightness'.tr, _brightness, -100, 100, (v) async {
+                  _setAdjustmentState(() {
+                    _brightness = v;
+                    _activeAdjustmentPreset = 'Custom';
+                    _presetNotice = '';
+                  });
+                  final p = widget.controller.player.platform;
+                  if (p is NativePlayer) await p.setProperty('brightness', v.toStringAsFixed(0));
+                }),
+                _buildAdjustmentSlider('Contrast'.tr, _contrast, -100, 100, (v) async {
+                  _setAdjustmentState(() {
+                    _contrast = v;
+                    _activeAdjustmentPreset = 'Custom';
+                    _presetNotice = '';
+                  });
+                  final p = widget.controller.player.platform;
+                  if (p is NativePlayer) await p.setProperty('contrast', v.toStringAsFixed(0));
+                }),
+                _buildAdjustmentSlider('Saturation'.tr, _saturation, -100, 100, (v) async {
+                  _setAdjustmentState(() {
+                    _saturation = v;
+                    _activeAdjustmentPreset = 'Custom';
+                    _presetNotice = '';
+                  });
+                  final p = widget.controller.player.platform;
+                  if (p is NativePlayer) await p.setProperty('saturation', v.toStringAsFixed(0));
+                }),
+                _buildAdjustmentSlider('Hue'.tr, _hue, -100, 100, (v) async {
+                  _setAdjustmentState(() {
+                    _hue = v;
+                    _activeAdjustmentPreset = 'Custom';
+                    _presetNotice = '';
+                  });
+                  final p = widget.controller.player.platform;
+                  if (p is NativePlayer) await p.setProperty('hue', v.toStringAsFixed(0));
+                }),
+                _buildAdjustmentSlider('Gamma'.tr, _gamma, -100, 100, (v) async {
+                  _setAdjustmentState(() {
+                    _gamma = v;
+                    _activeAdjustmentPreset = 'Custom';
+                    _presetNotice = '';
+                  });
+                  final p = widget.controller.player.platform;
+                  if (p is NativePlayer) await p.setProperty('gamma', v.toStringAsFixed(0));
+                }),
+              ])),
+              PlayerAdjustmentSection(title: 'Video'.tr, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _buildVrControls(),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Text('Rotation'.tr, style: const TextStyle(color: Colors.white, fontSize: 12)).expand(),
+                    _buildControlIcon(icon: CupertinoIcons.rotate_left, size: 16, tooltip: 'Rotate left 90°'.tr, onTap: () => _rotateVideo(clockwise: false)),
+                    _buildControlIcon(icon: CupertinoIcons.rotate_right, size: 16, tooltip: 'Rotate right 90°'.tr, onTap: () => _rotateVideo(clockwise: true)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    'Flip Horizontal'.tr.text.white.size(12).make().expand(),
+                    Obx(() => Semantics(
+                      label: 'Flip Horizontal'.tr,
+                      child: PlayerAdjustmentSwitch(
+                        value: widget.controller.horizontalFlip.isEnabled.value,
+                        onChanged: widget.controller.horizontalFlip.isChanging.value || widget.controller.player.platform is! NativePlayer
+                            ? null : _setVideoFlipped,
+                      ),
+                    )),
+                  ],
+                ),
+              ])),
+              PlayerAdjustmentSection(title: 'Audio'.tr, child: Row(children: [
+                'Audio Normalization'.tr.text.white.size(12).make().expand(),
+                Obx(
+                  () => PlayerAdjustmentSwitch(
+                    value: widget.controller.isAudioNormalizationEnabled.value,
+                    onChanged: (value) async {
+                      final enabled = value;
+                      await widget.controller.applyAudioNormalization(enabled: enabled);
+                      final active = widget.controller.isAudioNormalizationEnabled.value;
+                      if (enabled && !active) {
+                        _showInfo('Audio normalization unsupported'.tr);
+                      } else {
+                        _showInfo(active ? 'Audio normalization on'.tr : 'Audio normalization off'.tr);
+                      }
+                      _showControls();
+                    },
+                  ),
+                ),
+              ])),
+            ],
+          ),
+        )),
+      ],
     );
   }
 
@@ -1105,43 +1112,43 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
   ) {
     const snapRange = 3;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(color: Colors.white, fontSize: 12),
+    return SizedBox(
+      height: 30,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontSize: 12)),
+          ),
+          Expanded(
+            child: _buildCompactSlider(
+              min: min,
+              max: max,
+              value: value.clamp(min, max),
+              horizontalPadding: 8,
+              onChanged: (v) {
+                if (v.abs() < snapRange) {
+                  v = 0;
+                }
+                onChanged(v);
+              },
             ),
-            Text(
+          ),
+          SizedBox(
+            width: 28,
+            child: Text(
               value.toStringAsFixed(0),
+              textAlign: TextAlign.right,
               style: TextStyle(
                 color: value == 0 ? Colors.white54 : Colors.white,
                 fontSize: 12,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        SizedBox(
-          width: double.infinity,
-          height: 32,
-          child: _buildCompactSlider(
-            min: min,
-            max: max,
-            value: value.clamp(min, max),
-            onChanged: (v) {
-              if (v.abs() < snapRange) {
-                v = 0;
-              }
-              onChanged(v);
-            },
           ),
-        ),
-        const SizedBox(height: 8),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1205,12 +1212,12 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
   Widget _buildPresetChip(String name) {
     final isActive = _activeAdjustmentPreset == name;
     return CupertinoButton(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
       minimumSize: const Size(32, 28),
-      borderRadius: BorderRadius.circular(999),
+      borderRadius: BorderRadius.circular(8),
       color: isActive ? Colors.white : Colors.white.withValues(alpha: .08),
       onPressed: () => _applyVideoAdjustmentPreset(name),
-      child: Text(name.tr, style: TextStyle(color: isActive ? Colors.black : Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+      child: Text(name.tr, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: isActive ? Colors.black : Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
     );
   }
 
@@ -1225,7 +1232,7 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
         brightness: values['brightness'] ?? 0,
         contrast: values['contrast'] ?? 0,
         saturation: values['saturation'] ?? 0,
-        hue: values['hue'] ?? 0,
+        hue: (values['hue'] ?? 0).clamp(-100, 100),
         gamma: values['gamma'] ?? 0,
         presetName: 'Saved',
       );
@@ -1256,69 +1263,70 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
     );
   }
 
+  // mpv applies contrast as a gain from black, so a negative brightness of about half keeps mid-gray stable
   static const Map<String, Map<String, double>> _videoPresetValues = {
-    'Cinematic': {
-      'brightness': -8,
-      'contrast': 18,
-      'saturation': -12,
+    'Normal': {
+      'brightness': 0,
+      'contrast': 0,
+      'saturation': 0,
       'hue': 0,
-      'gamma': -6,
+      'gamma': 0,
+    },
+    'Natural': {
+      'brightness': -3,
+      'contrast': 6,
+      'saturation': 6,
+      'hue': 0,
+      'gamma': 0,
     },
     'Vivid': {
-      'brightness': 4,
-      'contrast': 16,
+      'brightness': -4,
+      'contrast': 10,
       'saturation': 22,
       'hue': 0,
-      'gamma': 6,
-    },
-    'Noir': {
-      'brightness': -6,
-      'contrast': 28,
-      'saturation': -100,
-      'hue': 0,
-      'gamma': -4,
-    },
-    'Warm': {
-      'brightness': 2,
-      'contrast': 8,
-      'saturation': 10,
-      'hue': 8,
       'gamma': 2,
     },
-    'Cool': {
+    'Punch': {
+      'brightness': -9,
+      'contrast': 18,
+      'saturation': 12,
+      'hue': 0,
+      'gamma': 0,
+    },
+    'Bright': {
       'brightness': 0,
-      'contrast': 10,
-      'saturation': 6,
-      'hue': -10,
-      'gamma': 1,
+      'contrast': 0,
+      'saturation': 4,
+      'hue': 0,
+      'gamma': 14,
     },
     'Soft': {
-      'brightness': 6,
-      'contrast': -14,
-      'saturation': -8,
+      'brightness': 5,
+      'contrast': -10,
+      'saturation': -6,
       'hue': 0,
-      'gamma': 10,
-    },
-    'Punch': {
-      'brightness': 1,
-      'contrast': 24,
-      'saturation': 18,
-      'hue': 0,
-      'gamma': -2,
+      'gamma': 3,
     },
     'Night': {
-      'brightness': -16,
-      'contrast': 12,
-      'saturation': -18,
+      'brightness': 0,
+      'contrast': -18,
+      'saturation': -10,
       'hue': 0,
-      'gamma': -8,
+      'gamma': 0,
     },
     'Flat': {
-      'brightness': 0,
-      'contrast': -22,
-      'saturation': -20,
+      'brightness': 9,
+      'contrast': -18,
+      'saturation': -15,
       'hue': 0,
-      'gamma': 8,
+      'gamma': 0,
+    },
+    'Noir': {
+      'brightness': -10,
+      'contrast': 20,
+      'saturation': -100,
+      'hue': 0,
+      'gamma': 0,
     },
   };
 
