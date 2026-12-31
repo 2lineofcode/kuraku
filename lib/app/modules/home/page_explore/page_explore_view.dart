@@ -127,6 +127,7 @@ class PageExploreTabView extends StatelessWidget {
   List<List<dynamic>> _customIcon(String? name) => switch (name) {
     '🇮🇩 Sub Indonesia' || '🇬🇧 Sub English' => HugeIcons.strokeRoundedClosedCaption,
     '✨ Reduce Mosaic' => HugeIcons.strokeRoundedFilm01,
+    '⚡ LTX' => HugeIcons.strokeRoundedZap,
     '🚫 Non Jav' => HugeIcons.strokeRoundedUnavailable,
     '💿 FHD' || '📺 HD' => HugeIcons.strokeRoundedTv01,
     _ => HugeIcons.strokeRoundedFilter,

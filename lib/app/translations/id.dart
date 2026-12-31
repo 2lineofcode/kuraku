@@ -1431,6 +1431,7 @@ const indonesianTranslations = <String, String>{
   '◎ Rescanning...': '◎ Lagi scan ulang...',
   '◎ Scanning and processing videos...': '◎ Lagi scan dan proses video...',
   '✨ Reduce Mosaic': 'Kurangi mosaik',
+  '⚡ LTX': 'LTX',
   'ⵌ Edit `@{alias}`': 'ⵌ Edit `@{alias}`',
   'ⵌ New': 'ⵌ Baru',
   '🇬🇧 EN Sub': 'Sub English',

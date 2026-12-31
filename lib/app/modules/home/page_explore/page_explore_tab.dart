@@ -472,6 +472,11 @@ class PageExploreTab with LocalVideoSelection {
     return videos.where((video) => isMarked(video.videoPath ?? '')).toList();
   }
 
+  Future<List<Videos>> _getLtxVideos() async {
+    final videos = await DBVideos.getAll(orderBy: 'updated_at DESC');
+    return videos.where((video) => (video.videoPath ?? '').isLtx()).toList();
+  }
+
   Future<List<Videos>> _getCustomVideos(String? name) {
     switch (name) {
       case 'New Release': return DBVideos.getAll(where: "video_code IS NOT NULL AND video_code != ''", orderBy: 'release_date DESC, updated_at DESC', limit: 50);
@@ -482,6 +487,7 @@ class PageExploreTab with LocalVideoSelection {
       case '🇮🇩 Sub Indonesia': return _getMarkedVideos((path) => path.isHasIdSub());
       case '🇬🇧 Sub English': return _getMarkedVideos((path) => path.isHasEnSub());
       case '✨ Reduce Mosaic': return _getMarkedVideos((path) => path.isHasUncensored());
+      case '⚡ LTX': return _getLtxVideos();
       case '🚫 Non Jav': return DBVideos.getAll(where: "release_date IS NULL OR TRIM(release_date) = ''", orderBy: 'updated_at DESC');
       case '💿 FHD': return DBVideos.getAll(where: "video_code IS NOT NULL AND video_code != '' AND quality = '1920x1080'", orderBy: 'updated_at DESC');
       case '📺 HD': return DBVideos.getAll(where: "video_code IS NOT NULL AND video_code != '' AND quality != '1920x1080'", orderBy: 'updated_at DESC');
@@ -843,6 +849,7 @@ class PageExploreTab with LocalVideoSelection {
     final cSubId = await _getCustomVideos('🇮🇩 Sub Indonesia');
     final cSubEn = await _getCustomVideos('🇬🇧 Sub English');
     final cRM = await _getCustomVideos('✨ Reduce Mosaic');
+    final cLtx = await _getCustomVideos('⚡ LTX');
     final cHD = await DBVideos.getAll(where: "video_code != '' AND (quality != '1920x1080')", orderBy: 'updated_at DESC');
     final cFHD = await DBVideos.getAll(where: "video_code != '' AND (quality = '1920x1080')", orderBy: 'updated_at DESC');
 
@@ -858,6 +865,7 @@ class PageExploreTab with LocalVideoSelection {
       LeftListModel(name: '🇮🇩 Sub Indonesia', count: cSubId.length),
       LeftListModel(name: '🇬🇧 Sub English', count: cSubEn.length),
       LeftListModel(name: '✨ Reduce Mosaic', count: cRM.length),
+      LeftListModel(name: '⚡ LTX', count: cLtx.length),
       LeftListModel(name: '🚫 Non Jav', count: cNonJav.length),
     ];
   }

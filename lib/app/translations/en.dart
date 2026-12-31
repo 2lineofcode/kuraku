@@ -1431,6 +1431,7 @@ const englishTranslations = <String, String>{
   '◎ Rescanning...': '◎ Rescanning...',
   '◎ Scanning and processing videos...': '◎ Scanning and processing videos...',
   '✨ Reduce Mosaic': 'Reduce Mosaic',
+  '⚡ LTX': 'LTX',
   'ⵌ Edit `@{alias}`': 'ⵌ Edit `@{alias}`',
   'ⵌ New': 'ⵌ New',
   '🇬🇧 EN Sub': 'EN Sub',
