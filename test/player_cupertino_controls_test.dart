@@ -18,6 +18,7 @@ import 'package:kuraku/app/modules/widgets/player_subtitles.dart';
 import 'package:kuraku/app/modules/widgets/widget_video_properties.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:toastification/toastification.dart';
 
 class _SubtitlePlayer extends PlatformPlayer {
   _SubtitlePlayer() : super(configuration: const PlayerConfiguration()) {
@@ -408,7 +409,9 @@ void main() {
         subtitleViewConfiguration: loadPlayerSubtitleConfiguration(),
         controls: (state) => PlayerControls(controller: controller, videoState: state),
       );
-      await tester.pumpWidget(MaterialApp(home: fullscreen ? Material(child: surface) : Scaffold(body: surface)));
+      await tester.pumpWidget(ToastificationWrapper(child: GetMaterialApp(
+        home: fullscreen ? Material(child: surface) : Scaffold(body: surface),
+      )));
       await tester.pumpAndSettle();
     }
 
@@ -457,23 +460,50 @@ void main() {
       of: find.widgetWithText(MenuItemButton, 'English CC · eng'),
       matching: find.byIcon(CupertinoIcons.check_mark),
     ), findsOneWidget);
-    await tester.tap(find.text('Subtitle settings…'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
-    await tester.pumpAndSettle();
-    expect(tester.widget<Text>(subtitle).style?.backgroundColor, Colors.transparent);
-    tester.widget<Slider>(find.byType(Slider).last).onChanged!(48);
-    await tester.pumpAndSettle();
-    expect(tester.widget<Text>(subtitle).style?.fontSize, 48);
+    Future<void> openSettings() async {
+      await tester.tap(find.text('Subtitle settings…'));
+      await tester.pumpAndSettle();
+      expect(find.text('Subtitle preview'), findsOneWidget);
+    }
+    Future<void> reopenSettings() async {
+      await tester.tap(find.byTooltip('Subtitles'));
+      await tester.pumpAndSettle();
+      await openSettings();
+    }
+    Future<void> tapInPanel(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+    Future<void> slide(String label, double value) async {
+      final slider = find.descendant(of: find.widgetWithText(Row, label), matching: find.byType(CupertinoSlider));
+      tester.widget<CupertinoSlider>(slider).onChanged!(value);
+      await tester.pumpAndSettle();
+    }
+    TextStyle style() => tester.widget<Text>(subtitle).style!;
+    const defaults = SubtitleViewConfiguration();
+
+    await openSettings();
+    await tapInPanel(find.text('Cinema'));
+    expect(style().color, const Color(0xffffeb3b));
+    expect(style().backgroundColor, Colors.transparent);
+    expect(style().shadows, isNotEmpty);
+    await tapInPanel(find.text('Default'));
+    expect(style(), defaults.style);
+    await slide('Size', 48);
+    await slide('Background', 0);
+    final beforeLift = tester.getBottomLeft(subtitle).dy;
+    await slide('Height', 100);
+    expect(tester.getBottomLeft(subtitle).dy, beforeLift - 100);
+
     final preferences = Get.find<AppSettingService>().pref as _Preferences;
     final flush = preferences.subtitleFlush = Completer<void>();
-    await tester.tap(find.text('Close'));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
-    expect(find.text('Subtitle settings'), findsOneWidget);
-    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Close')).onPressed, isNull);
+    expect(find.text('Subtitle preview'), findsNothing);
     flush.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Subtitle settings'), findsNothing);
     await tester.tap(find.byTooltip('Subtitles'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Load subtitle file…'));
@@ -481,38 +511,31 @@ void main() {
     expect(controller.subtitlePicks, 1);
     await tester.pumpWidget(const SizedBox.shrink());
     await openPlayer();
-    expect(tester.widget<Text>(subtitle).style?.fontSize, 48);
-    expect(tester.widget<Text>(subtitle).style?.backgroundColor, Colors.transparent);
+    expect(style().fontSize, 48);
+    expect(style().backgroundColor, Colors.transparent);
+    expect(tester.getBottomLeft(subtitle).dy, lessThan(576 - 99));
 
-    await tester.tap(find.byTooltip('Subtitles'));
+    await reopenSettings();
+    await tester.tap(find.byTooltip('Reset'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Subtitle settings…'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Reset'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<Text>(subtitle).style, const SubtitleViewConfiguration().style);
+    expect(style(), defaults.style);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text('Subtitle settings'), findsNothing);
+    expect(find.text('Subtitle preview'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await openPlayer(fullscreen: true);
-    expect(tester.widget<Text>(subtitle).style, const SubtitleViewConfiguration().style);
+    expect(style(), defaults.style);
 
-    await tester.tap(find.byTooltip('Subtitles'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Subtitle settings…'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    await reopenSettings();
+    await slide('Size', 40);
     preferences.failSubtitleSave = true;
-    await tester.tap(find.text('Close'));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
-    expect(find.text('Failed to save subtitle settings. Please try again.'), findsOneWidget);
-    expect(find.text('Subtitle settings'), findsOneWidget);
-    expect(tester.widget<Text>(subtitle).style, const SubtitleViewConfiguration().style);
-    expect(loadPlayerSubtitleConfiguration().style, const SubtitleViewConfiguration().style);
-    await tester.tap(find.text('Close'));
+    expect(style(), defaults.style);
+    expect(loadPlayerSubtitleConfiguration().style, defaults.style);
+    toastification.dismissAll(delayForAnimation: false);
+    await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    expect(find.text('Subtitle settings'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

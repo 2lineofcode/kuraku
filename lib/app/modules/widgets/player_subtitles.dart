@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
@@ -214,6 +215,17 @@ Future<void> _showSubtitlePanel(BuildContext context, VideoState videoState, Voi
 
   Future<void> shift(double? delta) async => delay.value = await shiftSubtitleDelay(player, delta);
 
+  Future<void> save() async {
+    try {
+      await AppPref.setPlayerSubtitleAppearance(appearance.value);
+    } catch (e) {
+      debugPrint('Failed to save subtitle settings: $e');
+      apply(initial);
+      // The standalone player has no library app log
+      await HelperToast.error('Failed to save subtitle settings. Please try again.'.tr, addToAppLog: false);
+    }
+  }
+
   WidgetsBinding.instance.scheduleFrame();
   await Overlayment.show(OverPanel(
     alignment: Alignment.centerRight,
@@ -222,16 +234,10 @@ Future<void> _showSubtitlePanel(BuildContext context, VideoState videoState, Voi
     animation: OverSlideAnimation(beginAlignment: Alignment.centerRight, reverseDurationMilliseconds: 100, durationMilliseconds: 400),
     actions: OverlayActions(
       onReady: () async => focus.requestFocus(),
+      // Not awaited, so a slow disk never keeps the panel on screen
       onClose: (_) async {
         onClosed();
-        if (appearance.value == initial) return;
-        try {
-          await AppPref.setPlayerSubtitleAppearance(appearance.value);
-        } catch (e) {
-          debugPrint('Failed to save subtitle settings: $e');
-          apply(initial);
-          await HelperToast.error('Failed to save subtitle settings. Please try again.'.tr);
-        }
+        if (appearance.value != initial) unawaited(save());
       },
     ),
     child: CallbackShortcuts(
@@ -379,13 +385,13 @@ class _SubtitlePanel extends StatelessWidget {
       onPressed: onPressed, child: Icon(icon, size: 16, color: Colors.white)),
   );
 
-  Widget _step(String label, VoidCallback onPressed) => Padding(
+  Widget _step(String label, VoidCallback onPressed) => Expanded(child: Padding(
     padding: const EdgeInsets.symmetric(horizontal: 2),
-    child: _chip(label, false, onPressed),
-  );
+    child: _chip(label, false, onPressed, padding: 2),
+  ));
 
-  Widget _chip(String label, bool active, VoidCallback onPressed) => CupertinoButton(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+  Widget _chip(String label, bool active, VoidCallback onPressed, {double padding = 8}) => CupertinoButton(
+    padding: EdgeInsets.symmetric(horizontal: padding, vertical: 6),
     minimumSize: const Size(32, 28),
     borderRadius: BorderRadius.circular(8),
     color: active ? Colors.white : Colors.white.withValues(alpha: .08),
