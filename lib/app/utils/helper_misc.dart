@@ -119,6 +119,12 @@ mixin HelperMisc {
     }
   }
 
+  static String formatWatchTime(int seconds) {
+    final duration = Duration(seconds: seconds);
+    final minutes = duration.inMinutes % 60;
+    return duration.inHours > 0 ? '${duration.inHours}h ${minutes}m' : '${minutes}m';
+  }
+
   static String formatVideoQuality(String quality, {bool localized = true}) {
     final label = _formatVideoQuality(quality);
     return localized ? label.tr : label;

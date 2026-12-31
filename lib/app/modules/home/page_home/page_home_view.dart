@@ -445,9 +445,9 @@ class PageHomeView extends GetView<PageHomeController> {
               color: AppColor.black120,
               child: HStack([
                 HugeIcon(icon: HugeIcons.strokeRoundedClock01, size: AppStyle.smallIconSize).pOnly(right: 5),
-                _watchTime(video.watchedSeconds!).text.size(10).minFontSize(10).make(),
+                HelperMisc.formatWatchTime(video.watchedSeconds!).text.size(10).minFontSize(10).make(),
               ]).pSymmetric(h: 4, v: 2),
-            ).cornerRadius(4).tooltip('${'Watch time'.tr}: ${_watchTime(video.watchedSeconds!)} · ${'View: @{count}'.trNamed({'count': '${video.viewCount ?? 0}'})}').positioned(bottom: 24, right: 4),
+            ).cornerRadius(4).tooltip('${'Watch time'.tr}: ${HelperMisc.formatWatchTime(video.watchedSeconds!)} · ${'View: @{count}'.trNamed({'count': '${video.viewCount ?? 0}'})}').positioned(bottom: 24, right: 4),
           ] else if (showViewCount) ...[
             Container(
               color: AppColor.black120,
@@ -468,12 +468,6 @@ class PageHomeView extends GetView<PageHomeController> {
         ]),
       ).cornerRadius(8).pOnly(right: 8),
     );
-  }
-
-  String _watchTime(int seconds) {
-    final duration = Duration(seconds: seconds);
-    final minutes = duration.inMinutes % 60;
-    return duration.inHours > 0 ? '${duration.inHours}h ${minutes}m' : '${minutes}m';
   }
 
   Widget buildLayoutEmptyFanArt() {

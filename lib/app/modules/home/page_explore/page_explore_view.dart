@@ -654,7 +654,15 @@ class PageExploreTabView extends StatelessWidget {
           ],
 
           // View count
-          if (showViewCount) ...[
+          if (showViewCount && video.watchedSeconds != null) ...[
+            Container(
+              color: AppColor.black120,
+              child: HStack([
+                HugeIcon(icon: HugeIcons.strokeRoundedClock01, size: AppStyle.smallIconSize).pOnly(right: 5),
+                HelperMisc.formatWatchTime(video.watchedSeconds!).text.size(10).minFontSize(10).make(),
+              ]).pSymmetric(h: 4, v: 2),
+            ).cornerRadius(4).tooltip('${'Watch time'.tr}: ${HelperMisc.formatWatchTime(video.watchedSeconds!)} · ${'View: @{count}'.trNamed({'count': '${video.viewCount ?? 0}'})}').positioned(bottom: 24, right: 4),
+          ] else if (showViewCount) ...[
             Container(
               color: AppColor.black120,
               child: HStack([
