@@ -1,33 +1,50 @@
-import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:overlayment/overlayment.dart';
 
 import '../../core/app_pref.dart';
 import '../../core/app_translations.dart';
+import '../../data/models/subtitle_appearance.dart';
+import '../../utils/helper_opener.dart';
+import '../../utils/helper_toast.dart';
+import '../../utils/player_subtitle_file.dart';
+import 'player_adjustments.dart';
 import 'player_menu.dart';
-import 'widget_surfaces.dart';
 
 const _subtitleDefaults = SubtitleViewConfiguration();
 
+// Shared with PlayerSubtitlePadding, which owns the bottom padding
+final _subtitleLift = ValueNotifier<double>(0);
+
 SubtitleViewConfiguration loadPlayerSubtitleConfiguration() {
-  final (fontSize, background) = AppPref.getPlayerSubtitleAppearance();
-  return _subtitleConfiguration(
-    fontSize?.clamp(AppPref.minSubtitleFontSize, AppPref.maxSubtitleFontSize).toDouble() ?? _subtitleDefaults.style.fontSize!,
-    background ?? true,
-  );
+  final appearance = AppPref.getPlayerSubtitleAppearance();
+  _subtitleLift.value = appearance.lift;
+  return _subtitleConfiguration(appearance);
 }
 
-SubtitleViewConfiguration _subtitleConfiguration(double fontSize, bool background) {
-  return SubtitleViewConfiguration(style: _subtitleDefaults.style.copyWith(
-    fontSize: fontSize,
-    backgroundColor: background ? _subtitleDefaults.style.backgroundColor : Colors.transparent,
-  ));
+SubtitleViewConfiguration _subtitleConfiguration(SubtitleAppearance appearance) =>
+    SubtitleViewConfiguration(style: _subtitleStyle(appearance));
+
+TextStyle _subtitleStyle(SubtitleAppearance appearance) {
+  final edge = appearance.fontSize / 20;
+  return _subtitleDefaults.style.copyWith(
+    fontSize: appearance.fontSize,
+    color: Color(appearance.color),
+    fontWeight: appearance.bold ? FontWeight.bold : FontWeight.normal,
+    backgroundColor: Color.fromRGBO(0, 0, 0, appearance.background),
+    shadows: !appearance.outline ? null : [
+      for (final x in [-1, 0, 1])
+        for (final y in [-1, 0, 1])
+          if (x != 0 || y != 0) Shadow(offset: Offset(x * edge, y * edge), color: Colors.black),
+    ],
+  );
 }
 
 class PlayerSubtitlePadding extends StatefulWidget {
@@ -45,11 +62,23 @@ class _PlayerSubtitlePaddingState extends State<PlayerSubtitlePadding> {
   double? _barHeight;
   double? _bottomPadding;
 
+  @override
+  void initState() {
+    super.initState();
+    _subtitleLift.addListener(_updatePadding);
+  }
+
+  @override
+  void dispose() {
+    _subtitleLift.removeListener(_updatePadding);
+    super.dispose();
+  }
+
   void _updatePadding() {
     if (_barHeight == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final bottom = widget.controlsVisible ? _barHeight! + 8 : 24.0;
+      final bottom = (widget.controlsVisible ? _barHeight! + 8 : 24.0) + _subtitleLift.value;
       if (bottom == _bottomPadding) return;
       _bottomPadding = bottom;
       widget.videoState.setSubtitleViewPadding(
@@ -105,7 +134,7 @@ class _RenderPlayerBarLayout extends RenderProxyBox {
 class PlayerSubtitleMenu extends StatelessWidget {
   const PlayerSubtitleMenu({
     super.key, required this.videoState, required this.pickSubtitle, required this.selectSubtitle,
-    required this.onOpen, required this.onClose,
+    required this.onOpen, required this.onClose, required this.onPanelClosed,
   });
 
   final VideoState videoState;
@@ -113,6 +142,7 @@ class PlayerSubtitleMenu extends StatelessWidget {
   final Future<void> Function(SubtitleTrack) selectSubtitle;
   final VoidCallback onOpen;
   final VoidCallback onClose;
+  final VoidCallback onPanelClosed;
 
   @override
   Widget build(BuildContext context) {
@@ -149,7 +179,7 @@ class PlayerSubtitleMenu extends StatelessWidget {
                   ),
                 PlayerMenu.divider,
                 PlayerMenuItem('Load subtitle file…'.tr, icon: CupertinoIcons.folder, onPressed: pickSubtitle),
-                PlayerMenuItem('Subtitle settings…'.tr, icon: CupertinoIcons.gear, onPressed: () => _showSettings(context)),
+                PlayerMenuItem('Subtitle settings…'.tr, icon: CupertinoIcons.gear, onPressed: () => _showSubtitlePanel(context, videoState, onPanelClosed)),
               ],
             );
           },
@@ -164,102 +194,218 @@ class PlayerSubtitleMenu extends StatelessWidget {
     final details = [track.title, track.language].whereType<String>().where((text) => text.trim().isNotEmpty);
     return details.isEmpty ? 'Track @{id}'.trNamed({'id': track.id}) : details.toSet().join(' · ');
   }
+}
 
-  Future<void> _showSettings(BuildContext context) async {
-    final configuration = videoState.mounted
-        ? videoState.videoViewParametersNotifier.value.subtitleViewConfiguration
-        : loadPlayerSubtitleConfiguration();
-    final initialFontSize = configuration.style.fontSize ?? _subtitleDefaults.style.fontSize!;
-    final initialBackground = configuration.style.backgroundColor != Colors.transparent;
-    var fontSize = initialFontSize;
-    var background = initialBackground;
-    var saving = false;
-    var saveFailed = false;
+Future<void> _showSubtitlePanel(BuildContext context, VideoState videoState, VoidCallback onClosed) async {
+  if (Overlayment.count > 0) await HelperOpener.dismissLastPanel();
+  if (!videoState.mounted || !context.mounted) return;
+  final player = videoState.widget.controller.player;
+  final initial = AppPref.getPlayerSubtitleAppearance();
+  final appearance = ValueNotifier(initial);
+  final delay = ValueNotifier(await readSubtitleDelay(player));
+  if (!context.mounted) return;
+  final focus = FocusNode();
 
-    await showDialog<void>(
-      context: context,
-      builder: (context) => StatefulBuilder(builder: (context, setState) {
-        void apply() {
-          saveFailed = false;
-          if (!videoState.mounted) return;
-          videoState.update(subtitleViewConfiguration: _subtitleConfiguration(fontSize, background));
-        }
-
-        Future<void> close() async {
-          if (saving) return;
-          if (fontSize != initialFontSize || background != initialBackground) {
-            setState(() => saving = true);
-            try {
-              await AppPref.setPlayerSubtitleAppearance(fontSize, background);
-            } catch (e) {
-              debugPrint('Failed to save subtitle settings: $e');
-              if (videoState.mounted) videoState.update(subtitleViewConfiguration: loadPlayerSubtitleConfiguration());
-              if (context.mounted) {
-                setState(() {
-                  fontSize = initialFontSize;
-                  background = initialBackground;
-                  saving = false;
-                  saveFailed = true;
-                });
-              }
-              return;
-            }
-          }
-          if (context.mounted) Navigator.of(context).pop();
-        }
-
-        final dialog = AppDialog(
-          maxWidth: AppDialog.compactWidth,
-          icon: Icons.subtitles_outlined,
-          subtitle: 'Adjust how subtitles look during playback.'.tr,
-          title: 'Subtitle settings'.tr,
-          content: AppPanel(bordered: true, child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text('Subtitle text size'.tr),
-              Text(fontSize.round().toString()),
-            ]),
-            Slider(
-              value: fontSize, min: AppPref.minSubtitleFontSize, max: AppPref.maxSubtitleFontSize, divisions: 22,
-              semanticFormatterCallback: (value) => value.round().toString(),
-              onChanged: saving ? null : (value) {
-                setState(() => fontSize = value);
-                apply();
-              },
-            ),
-            Material(type: MaterialType.transparency, child: SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text('Subtitle background'.tr),
-              value: background,
-              onChanged: saving ? null : (value) {
-                setState(() => background = value);
-                apply();
-              },
-            )),
-            if (saveFailed)
-              Text('Failed to save subtitle settings. Please try again.'.tr, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          ])),
-          actions: [
-            AppDialogAction(onPressed: saving ? null : () {
-              setState(() {
-                fontSize = _subtitleDefaults.style.fontSize!;
-                background = true;
-              });
-              apply();
-            }, child: Text('Reset'.tr)),
-            AppDialogAction(isDefaultAction: true, onPressed: saving ? null : close, child: Text('Close'.tr)),
-          ],
-        );
-        return PopScope<void>(
-          canPop: false,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) unawaited(close());
-          },
-          child: CallbackShortcuts(
-            bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => unawaited(close())},
-            child: Focus(autofocus: true, child: dialog),
-          ),
-        );
-      }),
-    );
+  void apply(SubtitleAppearance value) {
+    appearance.value = value;
+    _subtitleLift.value = value.lift;
+    if (videoState.mounted) videoState.update(subtitleViewConfiguration: _subtitleConfiguration(value));
   }
+
+  Future<void> shift(double? delta) async => delay.value = await shiftSubtitleDelay(player, delta);
+
+  WidgetsBinding.instance.scheduleFrame();
+  await Overlayment.show(OverPanel(
+    alignment: Alignment.centerRight,
+    width: 300,
+    color: Colors.transparent,
+    animation: OverSlideAnimation(beginAlignment: Alignment.centerRight, reverseDurationMilliseconds: 100, durationMilliseconds: 400),
+    actions: OverlayActions(
+      onReady: () async => focus.requestFocus(),
+      onClose: (_) async {
+        onClosed();
+        if (appearance.value == initial) return;
+        try {
+          await AppPref.setPlayerSubtitleAppearance(appearance.value);
+        } catch (e) {
+          debugPrint('Failed to save subtitle settings: $e');
+          apply(initial);
+          await HelperToast.error('Failed to save subtitle settings. Please try again.'.tr);
+        }
+      },
+    ),
+    child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): HelperOpener.dismissLastPanel,
+        const SingleActivator(LogicalKeyboardKey.keyZ): () => shift(-0.1),
+        const SingleActivator(LogicalKeyboardKey.keyX): () => shift(0.1),
+      },
+      child: Focus(
+        focusNode: focus,
+        autofocus: true,
+        child: _SubtitlePanel(appearance: appearance, delay: delay, onChanged: apply, onShift: shift),
+      ),
+    ),
+  ), context: context);
+  focus.dispose();
+}
+
+class _SubtitlePanel extends StatelessWidget {
+  const _SubtitlePanel({required this.appearance, required this.delay, required this.onChanged, required this.onShift});
+
+  final ValueNotifier<SubtitleAppearance> appearance;
+  final ValueNotifier<double> delay;
+  final ValueChanged<SubtitleAppearance> onChanged;
+  final Future<void> Function(double?) onShift;
+
+  static const _presets = <String, SubtitleAppearance>{
+    'Default': SubtitleAppearance(),
+    'Cinema': SubtitleAppearance(color: 0xffffeb3b, outline: true, background: 0),
+    'Large': SubtitleAppearance(fontSize: 46, bold: true),
+  };
+  static const _colors = {'White': SubtitleAppearance.white, 'Yellow': 0xffffeb3b, 'Cyan': 0xff80deea, 'Green': 0xffb9f6ca};
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 48, 12, 12),
+    child: CupertinoTheme(
+      data: const CupertinoThemeData(brightness: Brightness.dark, primaryColor: Colors.white),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Material(
+            color: const Color(0x941C1C1E),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: Color(0x1FFFFFFF)),
+            ),
+            child: DefaultTextStyle(
+              style: const TextStyle(fontFamily: 'CupertinoSystemText', fontSize: 12, color: Colors.white),
+              child: ListenableBuilder(
+                listenable: Listenable.merge([appearance, delay]),
+                builder: (context, _) => _content(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _content() {
+    final value = appearance.value;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 6, 0),
+        child: Row(children: [
+          Expanded(child: Text('Subtitles'.tr, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold))),
+          _icon(CupertinoIcons.arrow_clockwise, 'Reset'.tr, () {
+            onChanged(const SubtitleAppearance());
+            onShift(null);
+          }),
+          _icon(CupertinoIcons.xmark, 'Close'.tr, HelperOpener.dismissLastPanel),
+        ]),
+      ),
+      Flexible(child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Container(
+            margin: const EdgeInsets.only(top: 8),
+            height: 64,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              gradient: const LinearGradient(colors: [Color(0xFF5B6770), Color(0xFF23272B)]),
+            ),
+            child: Text('Subtitle preview'.tr, style: _subtitleStyle(value.copyWith(fontSize: value.fontSize / 2))),
+          ),
+          PlayerAdjustmentSection(title: 'Timing'.tr, child: Column(children: [
+            Row(children: [
+              _step('-0.5', () => onShift(-0.5)),
+              _step('-0.1', () => onShift(-0.1)),
+              Expanded(child: Text(formatSubtitleDelay(delay.value), textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+              _step('+0.1', () => onShift(0.1)),
+              _step('+0.5', () => onShift(0.5)),
+            ]),
+            const SizedBox(height: 6),
+            Text('Z: earlier · X: later'.tr, style: const TextStyle(fontSize: 10, color: Colors.white54)),
+          ])),
+          PlayerAdjustmentSection(title: 'Presets'.tr, child: PlayerPresetGrid(children: [
+            for (final entry in _presets.entries)
+              _chip(entry.key.tr, value == entry.value.copyWith(lift: value.lift),
+                () => onChanged(entry.value.copyWith(lift: value.lift))),
+          ])),
+          PlayerAdjustmentSection(title: 'Text'.tr, child: Column(children: [
+            _slider('Size'.tr, value.fontSize, SubtitleAppearance.minFontSize, SubtitleAppearance.maxFontSize,
+              value.fontSize.round().toString(), (size) => onChanged(value.copyWith(fontSize: size.roundToDouble()))),
+            Row(children: [
+              Expanded(child: Text('Color'.tr)),
+              for (final entry in _colors.entries) Tooltip(
+                message: entry.key.tr,
+                child: GestureDetector(
+                  onTap: () => onChanged(value.copyWith(color: entry.value)),
+                  child: Container(
+                    width: 22, height: 22,
+                    margin: const EdgeInsets.only(left: 8),
+                    decoration: BoxDecoration(
+                      color: Color(entry.value), shape: BoxShape.circle,
+                      border: Border.all(color: value.color == entry.value ? Colors.blueAccent : Colors.white24, width: 3),
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            _toggle('Bold'.tr, value.bold, (bold) => onChanged(value.copyWith(bold: bold))),
+            const SizedBox(height: 8),
+            _toggle('Outline'.tr, value.outline, (outline) => onChanged(value.copyWith(outline: outline))),
+          ])),
+          PlayerAdjustmentSection(title: 'Background and position'.tr, child: Column(children: [
+            _slider('Background'.tr, value.background, 0, 1, '${(value.background * 100).round()}%',
+              (opacity) => onChanged(value.copyWith(background: opacity))),
+            _slider('Height'.tr, value.lift, 0, SubtitleAppearance.maxLift, value.lift.round().toString(),
+              (lift) => onChanged(value.copyWith(lift: lift.roundToDouble()))),
+          ])),
+        ]),
+      )),
+    ]);
+  }
+
+  Widget _icon(IconData icon, String tooltip, VoidCallback onPressed) => Tooltip(
+    message: tooltip,
+    child: CupertinoButton(padding: const EdgeInsets.all(8), minimumSize: const Size(32, 32),
+      onPressed: onPressed, child: Icon(icon, size: 16, color: Colors.white)),
+  );
+
+  Widget _step(String label, VoidCallback onPressed) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 2),
+    child: _chip(label, false, onPressed),
+  );
+
+  Widget _chip(String label, bool active, VoidCallback onPressed) => CupertinoButton(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+    minimumSize: const Size(32, 28),
+    borderRadius: BorderRadius.circular(8),
+    color: active ? Colors.white : Colors.white.withValues(alpha: .08),
+    onPressed: onPressed,
+    child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+      style: TextStyle(color: active ? Colors.black : Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+  );
+
+  Widget _slider(String label, double value, double min, double max, String text, ValueChanged<double> onChanged) => SizedBox(
+    height: 30,
+    child: Row(children: [
+      SizedBox(width: 72, child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      Expanded(child: CupertinoSlider(value: value.clamp(min, max), min: min, max: max,
+        activeColor: Colors.white, onChanged: onChanged)),
+      SizedBox(width: 34, child: Text(text, textAlign: TextAlign.right)),
+    ]),
+  );
+
+  Widget _toggle(String label, bool value, ValueChanged<bool> onChanged) => Row(children: [
+    Expanded(child: Text(label)),
+    PlayerAdjustmentSwitch(value: value, onChanged: onChanged),
+  ]);
 }

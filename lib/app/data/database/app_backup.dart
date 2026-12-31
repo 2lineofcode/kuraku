@@ -12,6 +12,7 @@ import '../models/videos_entity.dart';
 import '_init_db.dart';
 import '_update_db.dart';
 import 'db_chat.dart';
+import '../models/subtitle_appearance.dart';
 
 class AppBackup {
   AppBackup._(this._data);
@@ -103,11 +104,7 @@ class AppBackup {
         ['headless', 'allow_popups'].contains(option.key) ? option.value is bool
         : option.key == 'mode' ? ['extract', 'auto', 'hls', 'file', 'youtube'].contains(option.value)
         : ['directory', 'concurrency', 'retries', 'timeout', 'referer', 'user_agent', 'capture_duration', 'play_selector'].contains(option.key) && option.value is String);
-      if (key == AppPref.playerSubtitleAppearanceKey) {
-        final fontSize = value is Map ? value['fontSize'] : null;
-        valid = value is Map && value.length == 2 && value['background'] is bool
-          && fontSize is num && fontSize >= AppPref.minSubtitleFontSize && fontSize <= AppPref.maxSubtitleFontSize;
-      }
+      if (key == AppPref.playerSubtitleAppearanceKey) valid = SubtitleAppearance.isValid(value);
       if (key == '_kAppAccent') valid = valid && (value as int) <= 0xffffffff;
       if (key == '_kAppLanguage') valid = ['en', 'id'].contains(value);
       if (key == '_kAppTheme') valid = ['system', 'schedule', 'dark', 'light'].contains(value);

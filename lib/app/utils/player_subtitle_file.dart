@@ -14,6 +14,24 @@ Future<void> selectPlayerSubtitleTrack(Player player, SubtitleTrack track) {
   });
 }
 
+Future<double> readSubtitleDelay(Player player) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) return 0;
+  return double.tryParse(await platform.getProperty('sub-delay')) ?? 0;
+}
+
+/// Positive values show subtitles later. A null [delta] resets the delay.
+Future<double> shiftSubtitleDelay(Player player, double? delta) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) return 0;
+  final value = delta == null ? 0.0 : ((await readSubtitleDelay(player) + delta) * 10).round() / 10;
+  await platform.setProperty('reset-on-next-file', 'sub-delay');
+  await platform.setProperty('sub-delay', value.toStringAsFixed(1));
+  return value;
+}
+
+String formatSubtitleDelay(double value) => '${value > 0 ? '+' : ''}${value.toStringAsFixed(1)}s';
+
 Future<void> selectSubtitleFile(Player player, File file) async {
   final platform = player.platform;
   final uri = file.uri.toString();

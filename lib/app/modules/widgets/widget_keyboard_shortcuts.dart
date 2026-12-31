@@ -67,6 +67,7 @@ class _KeyboardShortcutsPanelState extends State<KeyboardShortcutsPanel> {
           ('↑ / ↓', 'Volume up/down'),
           ('] / [', 'Playback speed up/down'),
           ('M', 'Mute/unmute'),
+          ('Z / X', 'Subtitle earlier/later'),
         ],
         'Video controls': [
           ('⌘ + ⌥ + C', 'Enable/disable bottom controls'),

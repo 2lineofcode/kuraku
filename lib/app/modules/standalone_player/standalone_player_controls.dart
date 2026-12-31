@@ -16,6 +16,7 @@ import '../../core/app_shortcut.dart';
 import '../../core/app_translations.dart';
 import '../../utils/helper_misc.dart';
 import '../../utils/helper_opener.dart';
+import '../../utils/player_subtitle_file.dart';
 import '../widgets/player_adjustments.dart';
 import '../widgets/player_menu.dart';
 import '../widgets/player_subtitles.dart';
@@ -207,6 +208,8 @@ class _StandalonePlayerControlsState extends State<StandalonePlayerControls> wit
 
       // Other
       const SingleActivator(LogicalKeyboardKey.keyM): MuteIntent(),
+      const SingleActivator(LogicalKeyboardKey.keyZ): VoidCallbackIntent(() => _shiftSubtitle(-0.1)),
+      const SingleActivator(LogicalKeyboardKey.keyX): VoidCallbackIntent(() => _shiftSubtitle(0.1)),
       const SingleActivator(LogicalKeyboardKey.keyA): ToggleVideoFitIntent(),
       const SingleActivator(LogicalKeyboardKey.comma, includeRepeats: false): ToggleVideoAdjustmentsIntent(),
       const AppShortcut(LogicalKeyboardKey.arrowLeft, alt: true): RotateLeftIntent(),
@@ -415,6 +418,7 @@ class _StandalonePlayerControlsState extends State<StandalonePlayerControls> wit
           videoState: widget.videoState,
           pickSubtitle: widget.controller.pickSubtitle,
           selectSubtitle: widget.controller.selectSubtitle,
+          onPanelClosed: _restoreFocus,
           onOpen: () { _isMenuOpen = true; _cancelHideTimer(); },
           onClose: () { _isMenuOpen = false; _showControls(); },
         ),
@@ -1461,6 +1465,11 @@ class _StandalonePlayerControlsState extends State<StandalonePlayerControls> wit
       _showInfo('Muted'.tr);
     }
     _showControls();
+  }
+
+  Future<void> _shiftSubtitle(double delta) async {
+    final value = await shiftSubtitleDelay(widget.controller.player, delta);
+    if (mounted) _showInfo('${'Subtitle delay'.tr}: ${formatSubtitleDelay(value)}');
   }
 
   void _showInfo(String text) {

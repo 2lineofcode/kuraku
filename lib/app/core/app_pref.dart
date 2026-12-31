@@ -15,6 +15,7 @@ import '../data/database/db_search_site.dart';
 import '../data/models/videos_entity.dart';
 import 'app_setting.dart';
 import 'app_translations.dart';
+import '../data/models/subtitle_appearance.dart';
 
 enum AppTheme {
   system('System'),
@@ -352,21 +353,13 @@ mixin AppPref {
   static void setPlayerAudioNormalization(bool value) => _pref.write(_kPlayerAudioNormalization, value);
 
   static const playerSubtitleAppearanceKey = '_kPlayerSubtitleAppearance';
-  static const minSubtitleFontSize = 20.0;
-  static const maxSubtitleFontSize = 64.0;
+  static SubtitleAppearance getPlayerSubtitleAppearance() => SubtitleAppearance.fromJson(Get.isRegistered<AppSettingService>()
+      ? Get.find<AppSettingService>().pref.read<Map>(playerSubtitleAppearanceKey) : null);
 
-  static (double?, bool?) getPlayerSubtitleAppearance() {
-    if (!Get.isRegistered<AppSettingService>()) return (null, null);
-    final data = Get.find<AppSettingService>().pref.read<Map>(playerSubtitleAppearanceKey);
-    final fontSize = data?['fontSize'];
-    final background = data?['background'];
-    return (fontSize is num && fontSize.isFinite ? fontSize.toDouble() : null, background is bool ? background : null);
-  }
-
-  static Future<void> setPlayerSubtitleAppearance(double fontSize, bool background) async {
+  static Future<void> setPlayerSubtitleAppearance(SubtitleAppearance value) async {
     final pref = Get.find<AppSettingService>().pref;
     final previous = pref.read<Map>(playerSubtitleAppearanceKey);
-    final appearance = {'fontSize': fontSize, 'background': background};
+    final appearance = value.toJson();
     try {
       await savePreferences(pref, {playerSubtitleAppearanceKey: appearance});
     } catch (_) {
