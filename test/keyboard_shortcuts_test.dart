@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,8 +11,42 @@ import 'package:kuraku/app/core/app_translations.dart';
 import 'package:kuraku/app/modules/widgets/widget_keyboard_shortcuts.dart';
 import 'package:kuraku/app/modules/widgets/widget_style.dart';
 import 'package:kuraku/app/utils/helper_opener.dart';
+import 'package:overlayment/overlayment.dart';
 
 void main() {
+  testWidgets('Escape closes a pending panel once before its first frame', (tester) async {
+    final settings = AppSettingService();
+    addTearDown(() async {
+      settings.onClose();
+      for (final hotKey in hotKeyManager.registeredHotKeyList.toList()) {
+        await hotKeyManager.unregister(hotKey);
+      }
+      Get.reset();
+    });
+    await settings.setupHotkey();
+    await tester.pumpWidget(GetMaterialApp(
+      initialRoute: '/player',
+      getPages: [GetPage(name: '/player', page: () => const Scaffold())],
+    ));
+    await tester.pumpAndSettle();
+    expect(Get.currentRoute, '/player');
+
+    unawaited(Overlayment.show(OverPanel(child: const Text('Parent')), context: Get.context));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    unawaited(Overlayment.show(OverPanel(child: const Text('Pending')), context: Get.context));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Pending'), findsNothing);
+    expect(find.text('Parent'), findsOneWidget);
+    expect(Overlayment.count, 1);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(Overlayment.count, 0);
+  });
+
   testWidgets('shortcut panel keeps all entries, scrolls and closes in both themes and languages', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:kuraku/app/core/app_setting.dart';
 import 'package:kuraku/app/data/models/videos_entity.dart';
 import 'package:kuraku/app/modules/standalone_player/standalone_player_controller.dart';
 import 'package:kuraku/app/modules/standalone_player/standalone_player_controls.dart';
@@ -18,11 +19,6 @@ import 'package:overlayment/overlayment.dart';
 class _WindowedControlsState extends VideoState {
   @override
   bool isFullscreen() => false;
-}
-
-class _FullscreenControlsState extends VideoState {
-  @override
-  bool isFullscreen() => true;
 }
 
 class _AdjustmentPlayer extends Fake implements Player {
@@ -62,7 +58,7 @@ class _Controller extends StandalonePlayerController {
   Future<void> stopPlayback() async { stops++; }
 
   @override
-  Future<void> toggleFullscreen(VideoState state) async { await fullscreenAction?.call(); }
+  Future<void> toggleFullscreen() async { await fullscreenAction?.call(); }
 
   @override
   Future<void> togglePlayPause() async { isPlaying.toggle(); }
@@ -92,6 +88,7 @@ class _Controller extends StandalonePlayerController {
 void main() {
   late _Controller controller;
   setUp(() {
+    Get.put(AppSettingService());
     controller = _Controller();
     controller.currentVideo.value = Videos(videoCode: '', title: 'Waktu Yang Dinanti · UNGU', videoPath: '', viewCount: 6);
     controller.playlist.assignAll([controller.currentVideo.value]);
@@ -158,6 +155,7 @@ void main() {
       const StandaloneChapter(title: 'Second', start: Duration(seconds: 60)),
     ]);
     await pump(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
     for (final keys in [
       (LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2),
       (LogicalKeyboardKey.exclamation, LogicalKeyboardKey.at),
@@ -174,6 +172,7 @@ void main() {
       expect(controller.position.value, const Duration(seconds: 60));
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
     controller.chapters.clear();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
@@ -290,14 +289,10 @@ void main() {
     await tester.pumpWidget(GetMaterialApp(navigatorKey: navigator, home: Scaffold(
       body: StandalonePlayerControls(controller: controller, videoState: _WindowedControlsState()),
     )));
-    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => Scaffold(
-      body: StandalonePlayerControls(controller: controller, videoState: _FullscreenControlsState()),
-    )));
     await tester.pumpAndSettle();
     controller.isFullScreen.value = true;
     controller.fullscreenAction = () async {
       expect(controller.stops, 0);
-      navigator.currentState!.pop();
       controller.isFullScreen.value = false;
     };
     await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
@@ -353,9 +348,7 @@ void main() {
     final shader = File(player.platform.properties['glsl-shaders']!);
     expect(shader.existsSync(), isTrue);
     await closeAdjustments();
-    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => Scaffold(
-      body: StandalonePlayerControls(controller: controller, videoState: _FullscreenControlsState()),
-    )));
+    controller.isFullScreen.value = true;
     await tester.pumpAndSettle();
     await openAdjustments();
     expect(adjustmentValues(), [-8, 18, -12, 0, -6]);
@@ -366,7 +359,7 @@ void main() {
     await tester.tap(find.text('Vivid'));
     await tester.pumpAndSettle();
     await closeAdjustments();
-    navigator.currentState!.pop();
+    controller.isFullScreen.value = false;
     await tester.pumpAndSettle();
     await openAdjustments();
     expect(adjustmentValues(), [4, 16, 22, 0, 6]);
@@ -417,6 +410,7 @@ void main() {
     for (final visible in [false, true, false]) {
       await mouse.down(const Offset(380, 250));
       await mouse.up();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Play (Space)').hitTestable(), visible ? findsOneWidget : findsNothing);
       expect(controller.isPlaying.value, isFalse);
@@ -430,6 +424,7 @@ void main() {
     expect(find.byTooltip('Play (Space)').hitTestable(), findsNothing);
     await mouse.down(const Offset(390, 250));
     await mouse.up();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Play (Space)').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Play (Space)'));
@@ -444,6 +439,7 @@ void main() {
     expect(find.byTooltip('Pause (Space)').hitTestable(), findsNothing);
     await mouse.down(const Offset(390, 250));
     await mouse.up();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Pause (Space)').hitTestable(), findsOneWidget);
     expect(controller.isPlaying.value, isTrue);
@@ -466,7 +462,7 @@ void main() {
     }
     expect(find.byTooltip('Play (Space)').hitTestable(), findsOneWidget);
     final shortcuts = tester.widget<Shortcuts>(find.descendant(of: find.byType(StandalonePlayerControls), matching: find.byType(Shortcuts)).first);
-    expect(shortcuts.shortcuts.containsKey(LogicalKeySet(LogicalKeyboardKey.equal)), isFalse);
+    expect(shortcuts.shortcuts.containsKey(const SingleActivator(LogicalKeyboardKey.equal)), isFalse);
     expect(find.byTooltip('Fullscreen').hitTestable(), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.equal);
     await tester.sendKeyEvent(LogicalKeyboardKey.equal);
@@ -482,6 +478,7 @@ void main() {
     for (var i = 0; i < 2; i++) {
       await mouse.down(const Offset(390, 250));
       await mouse.up();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(controller.showPlaybackControls.value, isFalse);
       expect(find.byTooltip('Play (Space)').hitTestable(), findsNothing);
@@ -549,6 +546,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tapAt(playPosition);
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(controller.isPlaying.value, isTrue, reason: 'a hidden button only reveals the controls');
     await tester.tap(find.byTooltip('Pause (Space)'));

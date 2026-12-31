@@ -214,6 +214,37 @@ void main() {
     expect(find.text('1 / 2'), findsOneWidget);
   });
 
+  panelTest('closing Relapse before mount leaves no panel or stale request', (tester) async {
+    await pump(tester);
+    for (final inserted in [false, true]) {
+      final opened = HomePanelRelapse.open();
+      if (inserted) await tester.pump();
+      final closing = HomePanelRelapse.open();
+      await tester.pumpAndSettle();
+      await closing;
+      await opened;
+      expect(find.text('Log relapse'), findsNothing);
+      expect(Overlayment.count, 0);
+    }
+  });
+
+  panelTest('Close during dismissal keeps Relapse tracked until it disappears', (tester) async {
+    await pump(tester);
+    final opened = HomePanelRelapse.open();
+    await tester.pumpAndSettle();
+    final closing = HomePanelRelapse.open();
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump();
+    expect(Overlayment.count, 1);
+    await tester.pumpAndSettle();
+    await closing;
+    await opened;
+    expect(Overlayment.count, 0);
+    expect(find.text('Log relapse'), findsNothing);
+  });
+
   panelTest('opening the panel again closes it', (tester) async {
     await pump(tester);
     unawaited(HomePanelRelapse.open());

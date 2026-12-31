@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:get_secure_storage/get_secure_storage.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
-import 'package:overlayment/overlayment.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/legacy.dart';
@@ -34,6 +33,8 @@ class AppSettingService extends GetxService {
   AppSettingService({WindowManager? desktopWindow}) : desktopWindow = desktopWindow ?? windowManager;
 
   final WindowManager desktopWindow;
+  final isFullScreen = false.obs;
+  Completer<void>? _fullscreenTransition;
   late String appPath;
   late String bundledAssetsPath = Platform.isMacOS
       ? join(dirname(dirname(Platform.resolvedExecutable)), 'Frameworks', 'App.framework', 'Resources', 'flutter_assets', 'assets')
@@ -148,6 +149,32 @@ class AppSettingService extends GetxService {
     await desktopWindow.focus();
   }
 
+  void onFullscreenChanged(bool fullscreen) {
+    isFullScreen.value = fullscreen;
+    final transition = _fullscreenTransition;
+    if (transition != null && !transition.isCompleted) transition.complete();
+  }
+
+  Future<bool> toggleFullscreen() async {
+    if (_fullscreenTransition != null) return false;
+    final transition = _fullscreenTransition = Completer<void>();
+    try {
+      Tooltip.dismissAllToolTips();
+      final fullscreen = await desktopWindow.isFullScreen();
+      await desktopWindow.setFullScreen(!fullscreen);
+      // The native call returns before the window finishes changing Spaces.
+      await transition.future.timeout(const Duration(seconds: 2), onTimeout: () async {
+        isFullScreen.value = await desktopWindow.isFullScreen();
+      });
+      return isFullScreen.value != fullscreen;
+    } catch (e) {
+      AppLog.logE('Failed to toggle fullscreen: $e');
+      return false;
+    } finally {
+      _fullscreenTransition = null;
+    }
+  }
+
   Future<void> setupStandalonePlayerWindow() async {
     try {
       if (await desktopWindow.isFullScreen() || await desktopWindow.isMaximized()) return;
@@ -251,15 +278,13 @@ class AppSettingService extends GetxService {
     HotKey _hotKey5 = HotKey(key: PhysicalKeyboardKey.digit5, modifiers: [modifier], scope: HotKeyScope.inapp);
     HotKey _hotKeyComma = HotKey(key: PhysicalKeyboardKey.comma, modifiers: [modifier], scope: HotKeyScope.inapp);
 
-    await hotKeyManager.register(_hotKeyEsc, keyUpHandler: (hotKey) {
-      // AppLog.logD('hotKeyEsc Pressed');
-      try { 
+    await hotKeyManager.register(_hotKeyEsc, keyDownHandler: (hotKey) async {
+      try {
         if (Get.currentRoute == Routes.HOME || Get.currentRoute == Routes.ROOT) {
           Get.back(); return;
         }
 
-        if (Overlayment.count > 0)  Overlayment.dismissLast();
-
+        await HelperOpener.dismissLastPanel();
       } catch (e, stackTrace) {
         _logHotkeyError('esc', e, stackTrace);
       }
@@ -333,8 +358,9 @@ class AppSettingService extends GetxService {
     });
 
     await hotKeyManager.register(_hotKeyDot, keyUpHandler: (hotKey) async {
-      // AppLog.logD('hotKeyDot Pressed');
-      try { await HomePanelRelapse.open(); } 
+      if (Get.currentRoute != Routes.HOME && Get.currentRoute != Routes.ROOT) return;
+      if (!Get.isRegistered<HomeController>() || Get.find<HomeController>().currentMenuSelected.value == kMenuChat) return;
+      try { await HomePanelRelapse.open(); }
       catch (e, stackTrace) {
         _logHotkeyError('meta+.', e, stackTrace);
       }

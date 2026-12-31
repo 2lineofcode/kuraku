@@ -19,11 +19,6 @@ import 'package:kuraku/app/modules/widgets/widget_video_properties.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-class _FullscreenControlsState extends VideoState {
-  @override
-  bool isFullscreen() => true;
-}
-
 class _SubtitlePlayer extends PlatformPlayer {
   _SubtitlePlayer() : super(configuration: const PlayerConfiguration()) {
     state = const PlayerState(
@@ -88,7 +83,7 @@ class _Controller extends PlayerController {
   Future<void> stopPlayback() async { stops++; }
 
   @override
-  Future<void> toggleFullscreen(VideoState state) async { await fullscreenAction?.call(); }
+  Future<void> toggleFullscreen() async { await fullscreenAction?.call(); }
 
   @override
   Future<void> togglePlayPause() async { isPlaying.toggle(); }
@@ -203,14 +198,9 @@ void main() {
         body: PlayerControls(controller: controller, videoState: VideoState()),
       )));
       await tester.pumpAndSettle();
-      navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => Scaffold(
-        body: PlayerControls(controller: controller, videoState: _FullscreenControlsState()),
-      )));
-      await tester.pumpAndSettle();
       controller.isFullScreen.value = true;
       controller.fullscreenAction = () async {
         expect(controller.stops, 0);
-        navigator.currentState!.pop();
         controller.isFullScreen.value = false;
       };
       await tester.sendKeyEvent(mini ? LogicalKeyboardKey.keyP : LogicalKeyboardKey.keyQ);
@@ -244,6 +234,27 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('double-click and fullscreen button toggle the same window and keep shortcuts', (tester) async {
+    addTearDown(tester.view.reset);
+    controller.infoAnimationController = AnimationController(vsync: tester);
+    addTearDown(controller.infoAnimationController.dispose);
+    controller.fullscreenAction = () async => controller.isFullScreen.toggle();
+    await pump(tester);
+    final controls = tester.state(find.byType(PlayerControls));
+    await tester.tapAt(const Offset(380, 250));
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(const Offset(380, 250));
+    await tester.pumpAndSettle();
+    expect(controller.isFullScreen.value, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(controller.position.value.inSeconds, greaterThan(37));
+    await tester.tap(find.byTooltip('Exit fullscreen'));
+    await tester.pumpAndSettle();
+    expect(controller.isFullScreen.value, isFalse);
+    expect(tester.state(find.byType(PlayerControls)), same(controls));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Video clicks toggle controls without mouse hover revealing them', (tester) async {
     addTearDown(tester.view.reset);
     controller.infoAnimationController = AnimationController(vsync: tester);
@@ -255,6 +266,7 @@ void main() {
     for (final visible in [false, true, false]) {
       await mouse.down(const Offset(380, 250));
       await mouse.up();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Play (Space)').hitTestable(), visible ? findsOneWidget : findsNothing);
       expect(controller.isPlaying.value, isFalse);
@@ -268,6 +280,7 @@ void main() {
     expect(find.byTooltip('Play (Space)').hitTestable(), findsNothing);
     await mouse.down(const Offset(390, 250));
     await mouse.up();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Play (Space)').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Play (Space)'));
@@ -282,6 +295,7 @@ void main() {
     expect(find.byTooltip('Pause (Space)').hitTestable(), findsNothing);
     await mouse.down(const Offset(390, 250));
     await mouse.up();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Pause (Space)').hitTestable(), findsOneWidget);
     expect(controller.isPlaying.value, isTrue);
@@ -332,7 +346,7 @@ void main() {
     }
     expect(find.byTooltip('Play (Space)').hitTestable(), findsOneWidget);
     final shortcuts = tester.widget<Shortcuts>(find.descendant(of: find.byType(PlayerControls), matching: find.byType(Shortcuts)).first);
-    expect(shortcuts.shortcuts.containsKey(LogicalKeySet(LogicalKeyboardKey.equal)), isFalse);
+    expect(shortcuts.shortcuts.containsKey(const SingleActivator(LogicalKeyboardKey.equal)), isFalse);
     expect(find.byTooltip('Fullscreen').hitTestable(), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.equal);
     await tester.sendKeyEvent(LogicalKeyboardKey.equal);
@@ -348,6 +362,7 @@ void main() {
     for (var i = 0; i < 2; i++) {
       await mouse.down(const Offset(390, 250));
       await mouse.up();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(controller.showPlaybackControls.value, isFalse);
       expect(find.byTooltip('Play (Space)').hitTestable(), findsNothing);
@@ -417,8 +432,13 @@ void main() {
     controller.isPlaying.value = false;
     await tester.pumpAndSettle();
     expect(tester.getBottomLeft(subtitle).dy, subtitleWithControls);
+    // A fullscreen refresh can invalidate the bar before subtitle padding is applied.
+    tester.binding.addPostFrameCallback((_) {
+      tester.renderObject<RenderBox>(find.byType(PlayerSubtitlePadding)).markNeedsLayout();
+    });
     tester.view.physicalSize = const Size(420, 600);
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     expect(tester.getBottomLeft(subtitle).dy, lessThan(subtitleWithControls));
     controller.showPlaybackControls.value = false;
     await tester.pumpAndSettle();
@@ -549,6 +569,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tapAt(playPosition);
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(controller.isPlaying.value, isTrue, reason: 'a hidden button only reveals the controls');
     await tester.tap(find.byTooltip('Pause (Space)'));

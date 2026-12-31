@@ -58,6 +58,22 @@ import 'helper.dart';
 mixin HelperOpener {
   static bool _recovering = false;
   static bool _openingInAppPlayer = false;
+  static bool _dismissingPanel = false;
+
+  static Future<void> dismissLastPanel() async {
+    final count = Overlayment.count;
+    if (count == 0 || _dismissingPanel) return;
+    _dismissingPanel = true;
+    try {
+      // Overlayment inserts entries after one frame and initializes animations in the next.
+      await WidgetsBinding.instance.endOfFrame;
+      await WidgetsBinding.instance.endOfFrame;
+      if (Overlayment.count == count) await Overlayment.dismissLast();
+    } finally {
+      _dismissingPanel = false;
+    }
+  }
+
   // open folder
   static Future<void> openFolder(String path) async {
     try {

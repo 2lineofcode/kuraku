@@ -193,10 +193,14 @@ class _AppPinGateState extends State<AppPinGate> with WindowListener {
   }
 
   @override
-  void onWindowEnterFullScreen([int? windowId]) => _refreshFullscreen();
+  void onWindowEnterFullScreen([int? windowId]) {
+    Get.find<AppSettingService>().onFullscreenChanged(true);
+    _refreshFullscreen();
+  }
 
   @override
   void onWindowLeaveFullScreen([int? windowId]) {
+    Get.find<AppSettingService>().onFullscreenChanged(false);
     _refreshFullscreen();
     if (!_unlocked && !_closing && _player?.isPlayerVisible.value == false) {
       unawaited(Get.find<AppSettingService>().setupStandaloneHomeWindow());

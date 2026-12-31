@@ -12,6 +12,7 @@ import '../../../core/app_translations.dart';
 import '../../../core/const.dart';
 import '../../../data/database/db_activity.dart';
 import '../../../data/models/activity_entity.dart';
+import '../../../utils/helper_opener.dart';
 import '../../widgets/widget_controls.dart';
 import '../../widgets/widget_style.dart';
 import '../../widgets/widget_surfaces.dart';
@@ -20,11 +21,11 @@ import '../page_profile/page_profile_controller.dart';
 import '../page_settings/page_settings_controller.dart';
 
 mixin HomePanelRelapse {
-  static Future<void> open() async {
-    if (Overlayment.count > 0) { await Overlayment.dismissLast(); return; }
+  static Future<void> open({BuildContext? context}) async {
+    if (Overlayment.count > 0) { await HelperOpener.dismissLastPanel(); return; }
     WidgetsBinding.instance.scheduleFrame();
     await Overlayment.show(
-      context: Get.context,
+      context: context ?? Get.context,
       OverPanel(
         alignment: Alignment.centerRight,
         width: 320,
@@ -144,7 +145,7 @@ class _RelapsePanelState extends State<_RelapsePanel> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(child: Text('Relapse'.tr, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
-            AppIconButton(tooltip: 'Close'.tr, icon: const HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: AppStyle.iconSize), onPressed: () => Overlayment.dismissLast()),
+            AppIconButton(tooltip: 'Close'.tr, icon: const HugeIcon(icon: HugeIcons.strokeRoundedCancel01, size: AppStyle.iconSize), onPressed: HelperOpener.dismissLastPanel),
           ]),
           const SizedBox(height: 8),
           AppPanel(bordered: true, padding: const EdgeInsets.all(12), child: Column(
@@ -179,7 +180,7 @@ class _RelapsePanelState extends State<_RelapsePanel> {
                   final success = await _run(() async {
                     if (await DBActivity.addRelapse() == null) throw StateError('Record was not saved'.tr);
                   });
-                  if (success && mounted) await Overlayment.dismissLast();
+                  if (success && mounted) await HelperOpener.dismissLastPanel();
                 },
               ),
             ],

@@ -232,6 +232,7 @@ class _KurakuState extends State<Kuraku> with WindowListener {
 
   @override
   void onWindowEnterFullScreen([int? windowId]) {
+    Get.find<AppSettingService>().onFullscreenChanged(true);
     WidgetsBinding.instance.addPostFrameCallback((_) => Get.forceAppUpdate());
     WidgetsBinding.instance.ensureVisualUpdate();
     AppLog.logD('onWindowEnterFullScreen');
@@ -239,6 +240,7 @@ class _KurakuState extends State<Kuraku> with WindowListener {
 
   @override
   void onWindowLeaveFullScreen([int? windowId]) {
+    Get.find<AppSettingService>().onFullscreenChanged(false);
     WidgetsBinding.instance.addPostFrameCallback((_) => Get.forceAppUpdate());
     WidgetsBinding.instance.ensureVisualUpdate();
     AppLog.logD('onWindowLeaveFullScreen');

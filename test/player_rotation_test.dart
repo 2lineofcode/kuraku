@@ -22,6 +22,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:overlayment/overlayment.dart';
 // ignore: depend_on_referenced_packages
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:window_manager/legacy.dart';
 
 class _SubtitlePicker with MockPlatformInterfaceMixin implements FilePickerPlatform {
   Future<PlatformFile?> result = Future.value(null);
@@ -48,24 +49,14 @@ final class _SubtitleFile extends PlatformFile {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FullscreenState extends VideoState {
-  final entering = Completer<void>();
-  bool fullscreen = false;
-  int enters = 0;
-  int exits = 0;
+class _FullscreenWindow extends Fake implements WindowManager {
+  final requests = <bool>[];
 
   @override
-  bool isFullscreen() => fullscreen;
+  Future<bool> isFullScreen() async => requests.lastOrNull ?? false;
 
   @override
-  Future<void> enterFullscreen() async {
-    enters++;
-    await entering.future;
-    fullscreen = true;
-  }
-
-  @override
-  Future<void> exitFullscreen() async { exits++; fullscreen = false; }
+  Future<void> setFullScreen(bool value) async => requests.add(value);
 }
 
 class _Preferences implements GetSecureStorage {
@@ -532,21 +523,21 @@ void main() {
 
   testWidgets('fullscreen transitions ignore repeat clicks and recover focus after layout', (tester) async {
     final controller = PlayerController();
-    final state = _FullscreenState();
-    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('Player'))));
-    final entering = controller.toggleFullscreen(state);
+    final window = _FullscreenWindow();
+    final settings = Get.put(AppSettingService(desktopWindow: window));
+    addTearDown(Get.reset);
+    final entering = controller.toggleFullscreen();
     await tester.pump();
-    expect(state.enters, 1);
-    await controller.toggleFullscreen(state);
-    expect(state.enters, 1);
-    state.entering.complete();
-    await tester.pumpAndSettle();
+    await controller.toggleFullscreen();
+    expect(window.requests, [true]);
+    settings.onFullscreenChanged(true);
     await entering;
     expect(controller.isFullScreen.value, isTrue);
-    final exiting = controller.toggleFullscreen(state);
-    await tester.pumpAndSettle();
+    final exiting = controller.toggleFullscreen();
+    await tester.pump();
+    expect(window.requests, [true, false]);
+    settings.onFullscreenChanged(false);
     await exiting;
-    expect(state.exits, 1);
     expect(controller.isFullScreen.value, isFalse);
     expect(controller.focusSignal.value, 2);
     expect(tester.takeException(), isNull);
@@ -571,7 +562,9 @@ void main() {
     for (var i = 0; i < 3; i++) {
       FocusManager.instance.primaryFocus!.unfocus();
       await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
       await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(Overlayment.count, 1);
       controller.requestFocusOnPlayer();
@@ -616,7 +609,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
-    // Fullscreen mounts another controls instance above the original route.
+    // A second player route must own focus while it is visible.
     unawaited(navigator.currentState!.push(MaterialPageRoute<void>(
       builder: (_) => Scaffold(body: PlayerControls(controller: controller, videoState: VideoState())),
     )));

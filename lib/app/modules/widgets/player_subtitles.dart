@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
@@ -41,14 +42,14 @@ class PlayerSubtitlePadding extends StatefulWidget {
 }
 
 class _PlayerSubtitlePaddingState extends State<PlayerSubtitlePadding> {
-  final _barKey = GlobalKey();
+  double? _barHeight;
   double? _bottomPadding;
 
   void _updatePadding() {
+    if (_barHeight == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final height = _barKey.currentContext?.size?.height ?? 0;
-      final bottom = widget.controlsVisible ? height + 8 : 24.0;
+      final bottom = widget.controlsVisible ? _barHeight! + 8 : 24.0;
       if (bottom == _bottomPadding) return;
       _bottomPadding = bottom;
       widget.videoState.setSubtitleViewPadding(
@@ -58,9 +59,9 @@ class _PlayerSubtitlePaddingState extends State<PlayerSubtitlePadding> {
     });
   }
 
-  @override
-  void initState() {
-    super.initState();
+  void _onBarLayout(double height) {
+    if (_barHeight == height) return;
+    _barHeight = height;
     _updatePadding();
   }
 
@@ -72,14 +73,32 @@ class _PlayerSubtitlePaddingState extends State<PlayerSubtitlePadding> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return NotificationListener<SizeChangedLayoutNotification>(
-      onNotification: (_) {
-        _updatePadding();
-        return false;
-      },
-      child: SizeChangedLayoutNotifier(key: _barKey, child: widget.child),
-    );
+  Widget build(BuildContext context) => _PlayerBarLayout(onHeight: _onBarLayout, child: widget.child);
+}
+
+class _PlayerBarLayout extends SingleChildRenderObjectWidget {
+  const _PlayerBarLayout({required this.onHeight, required super.child});
+
+  final ValueChanged<double> onHeight;
+
+  @override
+  _RenderPlayerBarLayout createRenderObject(BuildContext context) => _RenderPlayerBarLayout(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPlayerBarLayout renderObject) {
+    renderObject.onHeight = onHeight;
+  }
+}
+
+class _RenderPlayerBarLayout extends RenderProxyBox {
+  _RenderPlayerBarLayout(this.onHeight);
+
+  ValueChanged<double> onHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    onHeight(size.height);
   }
 }
 

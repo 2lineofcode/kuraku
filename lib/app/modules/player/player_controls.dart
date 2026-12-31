@@ -12,10 +12,12 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:overlayment/overlayment.dart';
 
 import '../../core/app_color.dart';
+import '../../core/app_logging.dart';
 import '../../core/app_pref.dart';
 import '../../core/app_shortcut.dart';
 import '../../core/app_translations.dart';
 import '../../utils/helper.dart';
+import '../home/home_panel/home_panel_relapse.dart';
 import '../widgets/player_menu.dart';
 import '../widgets/player_subtitles.dart';
 import '../widgets/widget_style.dart';
@@ -184,44 +186,54 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     AppColor.dependOn(context);
-    final shortcuts = <LogicalKeySet, Intent>{
+    final shortcuts = <ShortcutActivator, Intent>{
       // Playback controls
-      LogicalKeySet(LogicalKeyboardKey.space): PlayPauseIntent(),
+      const SingleActivator(LogicalKeyboardKey.space): PlayPauseIntent(),
 
       // Seeking
-      LogicalKeySet(LogicalKeyboardKey.arrowRight): SeekForward5sIntent(),
-      LogicalKeySet(LogicalKeyboardKey.alt, LogicalKeyboardKey.arrowRight): SeekForward30sIntent(),
-      LogicalKeySet(AppShortcut.modifier, LogicalKeyboardKey.arrowRight): SeekForward60sIntent(),
-      LogicalKeySet(LogicalKeyboardKey.arrowLeft): SeekBackward5sIntent(),
-      LogicalKeySet(LogicalKeyboardKey.alt, LogicalKeyboardKey.arrowLeft): SeekBackward30sIntent(),
-      LogicalKeySet(AppShortcut.modifier, LogicalKeyboardKey.arrowLeft): SeekBackward60sIntent(),
+      const SingleActivator(LogicalKeyboardKey.arrowRight): SeekForward5sIntent(),
+      const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): SeekForward30sIntent(),
+      const AppShortcut(LogicalKeyboardKey.arrowRight): SeekForward60sIntent(),
+      const SingleActivator(LogicalKeyboardKey.arrowLeft): SeekBackward5sIntent(),
+      const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): SeekBackward30sIntent(),
+      const AppShortcut(LogicalKeyboardKey.arrowLeft): SeekBackward60sIntent(),
 
       // Volume (ArrowUp conflicts with screenshot, so only ArrowDown)
-      LogicalKeySet(LogicalKeyboardKey.arrowUp): VolumeUpIntent(),
-      LogicalKeySet(LogicalKeyboardKey.arrowDown): VolumeDownIntent(),
+      const SingleActivator(LogicalKeyboardKey.arrowUp): VolumeUpIntent(),
+      const SingleActivator(LogicalKeyboardKey.arrowDown): VolumeDownIntent(),
 
       // Speed
-      LogicalKeySet(LogicalKeyboardKey.bracketRight): SpeedUpIntent(),
-      LogicalKeySet(LogicalKeyboardKey.bracketLeft): SpeedDownIntent(),
+      const SingleActivator(LogicalKeyboardKey.bracketRight): SpeedUpIntent(),
+      const SingleActivator(LogicalKeyboardKey.bracketLeft): SpeedDownIntent(),
 
       // Other
-      LogicalKeySet(LogicalKeyboardKey.keyM): MuteIntent(),
-      LogicalKeySet(LogicalKeyboardKey.keyA): ToggleVideoFitIntent(),
-      LogicalKeySet(LogicalKeyboardKey.keyP): MiniPlayerIntent(),
-      LogicalKeySet(LogicalKeyboardKey.comma): ToggleVideoAdjustmentsIntent(),
-      LogicalKeySet(AppShortcut.modifier, LogicalKeyboardKey.alt, LogicalKeyboardKey.arrowLeft): RotateLeftIntent(),
-      LogicalKeySet(AppShortcut.modifier, LogicalKeyboardKey.alt, LogicalKeyboardKey.arrowRight): RotateRightIntent(),
+      const SingleActivator(LogicalKeyboardKey.keyM): MuteIntent(),
+      const SingleActivator(LogicalKeyboardKey.keyA): ToggleVideoFitIntent(),
+      const SingleActivator(LogicalKeyboardKey.keyP): MiniPlayerIntent(),
+      const SingleActivator(LogicalKeyboardKey.comma, includeRepeats: false): ToggleVideoAdjustmentsIntent(),
+      const AppShortcut(LogicalKeyboardKey.arrowLeft, alt: true): RotateLeftIntent(),
+      const AppShortcut(LogicalKeyboardKey.arrowRight, alt: true): RotateRightIntent(),
 
       // Navigation shortcuts from player_view
-      LogicalKeySet(LogicalKeyboardKey.keyL): OpenListIntent(),
-      LogicalKeySet(LogicalKeyboardKey.keyQ): BackIntent(),
-      LogicalKeySet(LogicalKeyboardKey.alt, LogicalKeyboardKey.arrowUp): OpenScreenshotIntent(),
-      LogicalKeySet(LogicalKeyboardKey.keyI): OpenInfoIntent(),
-      LogicalKeySet(AppShortcut.modifier, LogicalKeyboardKey.keyI): OpenPropertiesIntent(),
-      LogicalKeySet(LogicalKeyboardKey.keyC): AddToCartIntent(),
-      LogicalKeySet(AppShortcut.modifier, LogicalKeyboardKey.alt, LogicalKeyboardKey.keyC): TogglePlaybackControlsIntent(),
-      LogicalKeySet(LogicalKeyboardKey.shift, LogicalKeyboardKey.greater): NextVideoIntent(),
-      LogicalKeySet(LogicalKeyboardKey.shift, LogicalKeyboardKey.less): PrevVideoIntent(),
+      const SingleActivator(LogicalKeyboardKey.keyL, includeRepeats: false): OpenListIntent(),
+      const AppShortcut(LogicalKeyboardKey.period, includeRepeats: false): VoidCallbackIntent(() async {
+        try {
+          await HomePanelRelapse.open(context: context);
+        } catch (e, stackTrace) {
+          AppLog.logE('Hotkey action failed [meta+.]: $e');
+          AppLog.logE('$stackTrace');
+        } finally {
+          if (mounted) _restoreFocus();
+        }
+      }),
+      const SingleActivator(LogicalKeyboardKey.keyQ): BackIntent(),
+      const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true, includeRepeats: false): OpenScreenshotIntent(),
+      const SingleActivator(LogicalKeyboardKey.keyI, includeRepeats: false): OpenInfoIntent(),
+      const AppShortcut(LogicalKeyboardKey.keyI, includeRepeats: false): OpenPropertiesIntent(),
+      const SingleActivator(LogicalKeyboardKey.keyC): AddToCartIntent(),
+      const AppShortcut(LogicalKeyboardKey.keyC, alt: true): TogglePlaybackControlsIntent(),
+      const SingleActivator(LogicalKeyboardKey.greater, shift: true): NextVideoIntent(),
+      const SingleActivator(LogicalKeyboardKey.less, shift: true): PrevVideoIntent(),
     };
 
     final actions = <Type, Action<Intent>>{
@@ -267,7 +279,6 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
               onHover: (_) => _onPointerActivity(),
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onTap: _onUserInteraction,
                 onScaleStart: (_) => _pinchStartZoom = widget.controller.isVr360Enabled.value ? 90 / widget.controller.vrFieldOfView.value : widget.controller.videoZoom.value,
                 onScaleUpdate: (details) {
                   if (details.pointerCount >= 2) {
@@ -283,6 +294,11 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
                 },
                 child: Stack(
                   children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _onUserInteraction,
+                      onDoubleTap: _toggleFullscreen,
+                    ),
                     _buildCenterOverlay(),
                     Positioned(
                       top: MediaQuery.sizeOf(context).width < 512 ? 144 : 96,
@@ -832,13 +848,8 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
   }
 
   Future<void> _toggleVideoAdjustments() async {
-    final panel = _adjustmentsPanel;
-    if (panel != null) {
-      await Overlayment.dismiss(panel);
-      return;
-    }
     if (Overlayment.count > 0) {
-      await Overlayment.dismissLast();
+      await HelperOpener.dismissLastPanel();
       return;
     }
     final panelFocus = FocusNode();
@@ -863,8 +874,8 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
       ),
       child: CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.comma): _toggleVideoAdjustments,
-          const SingleActivator(LogicalKeyboardKey.escape): _toggleVideoAdjustments,
+          const SingleActivator(LogicalKeyboardKey.comma, includeRepeats: false): _toggleVideoAdjustments,
+          const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): HelperOpener.dismissLastPanel,
           const AppShortcut(LogicalKeyboardKey.arrowLeft, alt: true): () => _rotateVideo(clockwise: false),
           const AppShortcut(LogicalKeyboardKey.arrowRight, alt: true): () => _rotateVideo(clockwise: true),
         },
@@ -1345,21 +1356,22 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
     tooltip: isFullscreen ? 'Exit fullscreen'.tr : 'Fullscreen'.tr,
     size: 16,
     icon: isFullscreen ? CupertinoIcons.arrow_down_right_arrow_up_left : CupertinoIcons.arrow_up_left_arrow_down_right,
-    onTap: () async {
-      _cancelHideTimer();
-      await widget.controller.toggleFullscreen(widget.videoState);
-      if (mounted) _showControls();
-    },
+    onTap: _toggleFullscreen,
   );
+
+  Future<void> _toggleFullscreen() async {
+    _cancelHideTimer();
+    await widget.controller.toggleFullscreen();
+    if (mounted) _showControls();
+  }
 
   Future<void> _leavePlayer({bool mini = false}) async {
     if (_closingPlayer) return;
     _closingPlayer = true;
     final controller = widget.controller;
-    final state = widget.videoState;
     try {
-      if (state.isFullscreen()) {
-        await controller.toggleFullscreen(state);
+      if (controller.isFullScreen.value) {
+        await controller.toggleFullscreen();
         if (controller.isFullScreen.value) return;
       }
       if (mini) {

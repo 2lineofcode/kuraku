@@ -19,6 +19,7 @@ import 'package:uuid/v4.dart';
 import '../../core/app_identity.dart';
 import '../../core/app_logging.dart';
 import '../../core/app_pref.dart';
+import '../../core/app_setting.dart';
 import '../../core/app_translations.dart';
 import '../../data/database/db_activity.dart';
 import '../../data/database/db_gamification.dart';
@@ -51,7 +52,7 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
   final playlist = <Videos>[].obs;
 
   final isInitialized = false.obs;
-  final isFullScreen = false.obs;
+  RxBool get isFullScreen => Get.find<AppSettingService>().isFullScreen;
   final showPlaybackControls = true.obs;
   final infoOverlayText = ''.obs;
   final videoFit = BoxFit.contain.obs;
@@ -943,7 +944,7 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
 
   Future<void> openInfo() async {
     if (Overlayment.count > 0) {
-      await Overlayment.dismissLast();
+      await HelperOpener.dismissLastPanel();
       requestFocusOnPlayer();
       return;
     }
@@ -953,7 +954,7 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
 
   Future<void> openList() async {
     if (Overlayment.count > 0) {
-      await Overlayment.dismissLast();
+      await HelperOpener.dismissLastPanel();
       requestFocusOnPlayer();
       return;
     }
@@ -1196,34 +1197,8 @@ class PlayerController extends GetxController with StateMixin<Videos>, GetSingle
     await changeVideo(playlist[currentIndexPlaying.value - 1]);
   }
 
-  bool _fullscreenTransition = false;
-
-  Future<void> toggleFullscreen(VideoState state) async {
-    if (_fullscreenTransition) return;
-    _fullscreenTransition = true;
-    try {
-      Tooltip.dismissAllToolTips();
-      await WidgetsBinding.instance.endOfFrame;
-      final isCurrentlyFullScreen = state.isFullscreen();
-      AppLog.logD('toggleFullscreen: currently fullscreen = $isCurrentlyFullScreen');
-      if (isCurrentlyFullScreen) {
-        await state.exitFullscreen();
-        isFullScreen.value = false;
-        AppLog.logD('toggleFullscreen: exited fullscreen');
-      } else {
-        await state.enterFullscreen();
-        isFullScreen.value = true;
-        AppLog.logD('toggleFullscreen: entered fullscreen');
-      }
-
-      await WidgetsBinding.instance.endOfFrame;
-      await Get.forceAppUpdate();
-    } catch (e) {
-      AppLog.logD('toggleFullscreen error: $e');
-    } finally {
-      _fullscreenTransition = false;
-      requestFocusOnPlayer();
-    }
+  Future<void> toggleFullscreen() async {
+    if (await Get.find<AppSettingService>().toggleFullscreen()) requestFocusOnPlayer();
   }
 
   Future<void> openSS() async {
