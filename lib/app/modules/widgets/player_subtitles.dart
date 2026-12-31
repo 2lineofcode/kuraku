@@ -135,7 +135,7 @@ class _RenderPlayerBarLayout extends RenderProxyBox {
 class PlayerSubtitleMenu extends StatelessWidget {
   const PlayerSubtitleMenu({
     super.key, required this.videoState, required this.pickSubtitle, required this.selectSubtitle,
-    required this.onOpen, required this.onClose, required this.onPanelClosed,
+    required this.onOpen, required this.onClose, required this.onPanelClosed, required this.searchOnline,
   });
 
   final VideoState videoState;
@@ -144,6 +144,7 @@ class PlayerSubtitleMenu extends StatelessWidget {
   final VoidCallback onOpen;
   final VoidCallback onClose;
   final VoidCallback onPanelClosed;
+  final Future<void> Function() searchOnline;
 
   @override
   Widget build(BuildContext context) {
@@ -180,6 +181,7 @@ class PlayerSubtitleMenu extends StatelessWidget {
                   ),
                 PlayerMenu.divider,
                 PlayerMenuItem('Load subtitle file…'.tr, icon: CupertinoIcons.folder, onPressed: pickSubtitle),
+                PlayerMenuItem('Search online…'.tr, icon: CupertinoIcons.search, onPressed: searchOnline),
                 PlayerMenuItem('Subtitle settings…'.tr, icon: CupertinoIcons.gear, onPressed: () => _showSubtitlePanel(context, videoState, onPanelClosed)),
               ],
             );

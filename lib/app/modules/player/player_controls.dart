@@ -10,6 +10,7 @@ import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:overlayment/overlayment.dart';
+import 'package:path/path.dart' show basenameWithoutExtension;
 
 import '../../core/app_color.dart';
 import '../../core/app_logging.dart';
@@ -21,6 +22,7 @@ import '../../utils/player_subtitle_file.dart';
 import '../home/home_panel/home_panel_relapse.dart';
 import '../widgets/player_adjustments.dart';
 import '../widgets/player_menu.dart';
+import '../widgets/player_subtitle_search.dart';
 import '../widgets/player_subtitles.dart';
 import '../widgets/widget_style.dart';
 import 'player_controller.dart';
@@ -448,6 +450,7 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
           pickSubtitle: widget.controller.pickSubtitle,
           selectSubtitle: widget.controller.selectSubtitle,
           onPanelClosed: _restoreFocus,
+          searchOnline: _searchSubtitleOnline,
           onOpen: () { _isMenuOpen = true; _cancelHideTimer(); },
           onClose: () { _isMenuOpen = false; _showControls(); },
         ),
@@ -1495,6 +1498,21 @@ class _PlayerControlsState extends State<PlayerControls> with SingleTickerProvid
       _showInfo('Muted'.tr);
     }
     _showControls();
+  }
+
+  Future<void> _searchSubtitleOnline() async {
+    final video = widget.controller.currentVideo.value;
+    final path = video.videoPath ?? '';
+    final code = HelperMisc.resolveVideoCode(videoCode: video.videoCode, videoPath: path, title: video.title);
+    final subtitle = await showSubtitleSearch(context,
+      query: code.isNotEmpty ? code : path.isEmpty ? video.title ?? '' : basenameWithoutExtension(path),
+      videoPath: path);
+    if (!mounted) return;
+    // The video may have changed while the dialog was open
+    if (subtitle != null && identical(widget.controller.currentVideo.value, video)) {
+      await widget.controller.loadSubtitle(subtitle);
+    }
+    _restoreFocus();
   }
 
   Future<void> _shiftSubtitle(double delta) async {

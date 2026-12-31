@@ -10,7 +10,7 @@ abstract class VideoFileMover {
   /// Subtitles named after the video, such as `name.srt` or `name.en.srt`.
   static Future<List<String>> sidecarSubtitles(String videoPath) async {
     final name = RegExp.escape(p.basenameWithoutExtension(videoPath));
-    final pattern = RegExp('^$name(\\.[a-z]{2,3})?\\.(srt|vtt|ass|ssa)\$', caseSensitive: false);
+    final pattern = RegExp('^$name(\\.[a-z]{2,3}(-\\d+)?)?\\.(srt|vtt|ass|ssa)\$', caseSensitive: false);
     return [
       await for (final entry in Directory(p.dirname(videoPath)).list())
         if (entry is File && pattern.hasMatch(p.basename(entry.path))) entry.path,
