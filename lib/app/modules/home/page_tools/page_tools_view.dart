@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import '../../../core/app_color.dart';
 import '../../../core/app_shortcut.dart';
 import '../../../core/app_translations.dart';
+import '../../../data/database/db_r18.dart';
 import '../../../data/models/activity_entity.dart';
 import '../../../data/models/videos_entity.dart';
 import '../../../utils/helper.dart';
@@ -731,7 +732,12 @@ class PageToolsView extends GetView<PageToolsController> {
               },
             ).pOnly(bottom: 8),
             Wrap(spacing: 8, runSpacing: 4, children: [
-              _advancedOption('Release'.tr, controller.releaseFilter.value, {'all': 'All dates'.tr, 'released': 'Released'.tr, 'upcoming': 'Upcoming'.tr}, (value) => controller.releaseFilter.value = value),
+              _advancedOption('Actress count'.tr, controller.filter.actressMode.value, {
+                ActressMode.all: 'All'.tr, ActressMode.single: 'Single Actress'.tr, ActressMode.multi: 'Multi Actress'.tr,
+              }, (mode) {
+                controller.filter.actressMode.value = mode;
+                controller.filter.isFiltered.value = controller.filter.hasFilters;
+              }),
               _advancedOption('Library'.tr, controller.libraryFilter.value, {'all': 'All videos'.tr, 'owned': 'In Library'.tr, 'missing': 'Not in Library'.tr}, (value) => controller.libraryFilter.value = value),
               _advancedOption('Sort'.tr, controller.resultSort.value, {'newest': 'Newest released'.tr, 'oldest': 'Oldest'.tr, 'code': 'Video code'.tr}, (value) => controller.resultSort.value = value),
             ]).pOnly(bottom: 12),
@@ -754,8 +760,8 @@ class PageToolsView extends GetView<PageToolsController> {
     );
   }
 
-  Widget _advancedOption(String label, String selected, Map<String, String> options, void Function(String) onSelected) {
-    return AppDropdown<String>(
+  Widget _advancedOption<T extends Object>(String label, T selected, Map<T, String> options, void Function(T) onSelected) {
+    return AppDropdown<T>(
       value: selected,
       items: options.entries.map((item) => DropdownMenuItem(
         value: item.key, child: Text(item.value),

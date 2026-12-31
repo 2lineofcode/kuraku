@@ -814,7 +814,7 @@ void main() {
     expect(controller.leftListSelectedId.value, '2');
   });
 
-  test('result search, release, library and duration filters combine and reset without losing selection', () async {
+  test('result search, library and duration filters combine and reset without losing selection', () async {
     final controller = PageToolsController();
     addTearDown(controller.onClose);
     controller.leftListSelectedId.value = '1';
@@ -827,7 +827,6 @@ void main() {
     await controller.applyAdvancedFilters();
     expect(controller.rightListFiltered.map((item) => item['video_code']), ['ABC-124', 'ABC-123', 'ABC-125', 'ABC-126']);
     controller.resultQuery.value = 'FIRST';
-    controller.releaseFilter.value = 'released';
     controller.libraryFilter.value = 'owned';
     controller.filter.durationMin.value = 60;
     await controller.applyAdvancedFilters();
@@ -843,10 +842,6 @@ void main() {
     expect(controller.hasAdvancedFilters, isFalse);
     expect(controller.leftListSelectedId.value, '1');
     expect(controller.rightListFiltered, hasLength(4));
-    controller.releaseFilter.value = 'upcoming';
-    await controller.applyAdvancedFilters();
-    expect(controller.rightListFiltered.single['video_code'], 'ABC-125');
-    controller.releaseFilter.value = 'all';
     controller.resultSort.value = 'oldest';
     await controller.applyAdvancedFilters();
     expect(controller.rightListFiltered.map((item) => item['video_code']), ['ABC-123', 'ABC-124', 'ABC-125', 'ABC-126']);
@@ -886,8 +881,8 @@ void main() {
     controller.leftListSelected.value = 'A selected series with a long name';
     controller.leftListSelectedId.value = '1';
     controller.rightList.assignAll([
-      {'video_code': 'ABC-123', 'title': 'A long title that should wrap safely in a narrow card', 'fan_art': '', 'release_date': '2020-01-01', 'is_released': true, 'match': true, 'duration': 120, 'categories': ['Cast']},
-      {'video_code': 'ABC-124', 'title': 'Upcoming title', 'fan_art': '', 'release_date': '2099-01-01', 'is_released': false, 'match': false, 'duration': 90, 'categories': ['Older']},
+      {'video_code': 'ABC-123', 'title': 'A long title that should wrap safely in a narrow card', 'fan_art': '', 'release_date': '2020-01-01', 'is_released': true, 'match': true, 'duration': 120, 'categories': ['Cast'], 'actress_count': 1},
+      {'video_code': 'ABC-124', 'title': 'Upcoming title', 'fan_art': '', 'release_date': '2099-01-01', 'is_released': false, 'match': false, 'duration': 90, 'categories': ['Older'], 'actress_count': 2},
     ]);
     controller.filter.categories.assignAll(['Cast', 'Older']);
     await controller.applyAdvancedFilters();
@@ -908,7 +903,9 @@ void main() {
         final translation = tester.widget<TitleTranslation>(find.byType(TitleTranslation));
         expect(translation.title, controller.leftListSelected.value);
         expect(find.descendant(of: find.byType(TitleTranslation), matching: find.text(controller.leftListSelected.value)), findsOneWidget);
-        expect(find.byType(AppDropdown<String>), findsNWidgets(4));
+        expect(find.byType(AppDropdown<String>), findsNWidgets(3));
+        expect(find.text('All dates'), findsNothing);
+        expect(tester.getTopLeft(find.byTooltip('Actress count')).dx, lessThan(tester.getTopLeft(find.byTooltip('Library')).dx));
         expect(find.byType(PopupMenuButton<String>), findsNothing);
         expect(find.text('In Library'), findsOneWidget);
         expect(find.text('Upcoming'), findsOneWidget);
@@ -916,6 +913,18 @@ void main() {
         expect(tester.takeException(), isNull);
       }
     }
+    for (final option in [('Single Actress', 'ABC-123'), ('Multi Actress', 'ABC-124')]) {
+      await tester.tap(find.byTooltip('Actress count'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, option.$1));
+      await tester.pumpAndSettle();
+      expect(controller.rightListFiltered.single['video_code'], option.$2);
+      expect(find.text('1 of 2 videos'), findsOneWidget);
+    }
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(controller.filter.actressMode.value, ActressMode.all);
+    expect(find.text('2 of 2 videos'), findsOneWidget);
     final search = find.byWidgetPredicate((widget) => widget is EditableText && widget.controller == controller.tecResultSearch);
     await tester.enterText(search, 'upcoming');
     await tester.pumpAndSettle();
@@ -936,11 +945,11 @@ void main() {
     await tester.tap(find.text('Clear'));
     await tester.pumpAndSettle();
     expect(find.text('2 of 2 videos'), findsOneWidget);
-    await tester.tap(find.byTooltip('Release'));
+    await tester.tap(find.byTooltip('Library'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(MenuItemButton, 'Upcoming'));
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Not in Library'));
     await tester.pumpAndSettle();
-    expect(controller.releaseFilter.value, 'upcoming');
+    expect(controller.libraryFilter.value, 'missing');
     expect(find.text('1 of 2 videos'), findsOneWidget);
     await tester.tap(find.byTooltip('More filters: video code, categories, year and duration'));
     await tester.pumpAndSettle();
@@ -968,7 +977,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Reset'));
     await tester.pumpAndSettle();
-    expect(controller.releaseFilter.value, 'upcoming');
+    expect(controller.libraryFilter.value, 'missing');
     expect(controller.filter.categoriesSelected, isEmpty);
     expect(find.text('1 of 2 videos'), findsOneWidget);
     expect(tester.takeException(), isNull);

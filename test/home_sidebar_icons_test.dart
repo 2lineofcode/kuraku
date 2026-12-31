@@ -40,6 +40,12 @@ void main() {
           await tester.pumpAndSettle();
           expect(home.currentMenuSelected.value, home.menus[index]['name']);
         }
+        for (final menu in [kMenuSqlEditor, kMenuChat]) {
+          expect(find.text(menu.tr), width == 180 ? findsOneWidget : findsNothing);
+          await tester.tap(find.byTooltip(menu.tr));
+          await tester.pumpAndSettle();
+          expect(home.currentMenuSelected.value, menu);
+        }
         final settings = find.byType(HugeIcon).last;
         expect(tester.widget<HugeIcon>(settings).icon, HugeIcons.strokeRoundedSettings01);
         expect(tester.getTopLeft(settings).dy, greaterThan(tester.getBottomLeft(find.byType(HugeIcon).at(6)).dy));

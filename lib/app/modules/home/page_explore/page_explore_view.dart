@@ -74,8 +74,14 @@ class PageExploreTabView extends StatelessWidget {
         _buildFilterMenu().pOnly(bottom: 24),
         Obx(() => controller.error.value.isEmpty ? const SizedBox.shrink() : Text(controller.error.value).pOnly(bottom: 8)),
         HStack([
-          _buildLeftPart(),
-          Container(height: double.infinity, color: AppColor.container).w(1).pSymmetric(h: 8),
+          Obx(() => Visibility(
+            visible: controller.browseVisible.value,
+            maintainState: true,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              _buildLeftPart(),
+              Container(height: double.infinity, color: AppColor.container).w(1).pSymmetric(h: 8),
+            ]),
+          )),
           _buildRightPart().expand(),
         ]).expand(),
       ],
@@ -83,11 +89,9 @@ class PageExploreTabView extends StatelessWidget {
   }
 
   Widget _buildFilterMenu() {
-    return VStack(
-      [
-        // 'Filter By'.text.size(12).make().pOnly(bottom: 16),
-        8.heightBox,
-        ListView.builder(
+    return Row(children: [
+      Expanded(
+        child: ListView.builder(
           key: PageStorageKey('explore-menus-${controller.id}'),
           scrollDirection: Axis.horizontal,
           itemCount: controller.menus.length,
@@ -103,9 +107,20 @@ class PageExploreTabView extends StatelessWidget {
               ).pOnly(right: 8),
             );
           },
-        ).wh(double.infinity, 30),
-      ],
-    );
+        ),
+      ),
+      Obx(() {
+        final visible = controller.browseVisible.value;
+        return Semantics(
+          toggled: visible,
+          child: AppIconButton(
+            tooltip: (visible ? 'Hide Browse panel' : 'Show Browse panel').tr,
+            icon: const HugeIcon(icon: HugeIcons.strokeRoundedSidebarLeft, size: AppStyle.iconSize),
+            onPressed: () => controller.browseVisible.toggle(),
+          ),
+        );
+      }),
+    ]).h(30).pOnly(top: 8);
   }
 
   List<List<dynamic>> _customIcon(String? name) => switch (name) {
@@ -263,8 +278,11 @@ class PageExploreTabView extends StatelessWidget {
               ? const Center(child: CupertinoActivityIndicator()).expand()
               : controller.rightListLocal.isEmpty
               ? ExUiErrorOrEmpty(
-                  illustration: HugeIcon(icon: HugeIcons.strokeRoundedArrowLeftDouble, size: AppStyle.emptyIconSize).pOnly(bottom: 12),
-                  message: 'Please select left area first'.tr,
+                  illustration: HugeIcon(
+                    icon: controller.browseVisible.value ? HugeIcons.strokeRoundedArrowLeftDouble : HugeIcons.strokeRoundedSidebarLeft,
+                    size: AppStyle.emptyIconSize,
+                  ).pOnly(bottom: 12),
+                  message: (controller.browseVisible.value ? 'Please select left area first' : 'Show the Browse panel to choose a catalog group.').tr,
                 ).expand()
               : controller.rightListViewMode.value == kLocal
                   ? _buildVListLocal().expand()

@@ -41,6 +41,7 @@ class PageExploreTab with LocalVideoSelection {
   final currentMenuSelected = kActress.obs;
 
   // ** part: [left] List & Search
+  final browseVisible = true.obs;
   final tecSearchLeft = TextEditingController();
   final fnSearchLeft = FocusNode();
   final phSearchLeft = 'Search...'.obs;

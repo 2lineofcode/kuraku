@@ -237,9 +237,9 @@ class HomeView extends GetView<HomeController> {
             },
           ).wh(60, 280).pOnly(top: 16),
           const Spacer(),
-          sqlEditorMenu(),
-          chatMenu(),
-          settingsMenu(),
+          _bottomMenu(kMenuSqlEditor, HugeIcons.strokeRoundedSql),
+          _bottomMenu(kMenuChat, HugeIcons.strokeRoundedBubbleChat),
+          _bottomMenu(kMenuSetting, HugeIcons.strokeRoundedSettings01),
         ],
       ).expand();
     }
@@ -270,46 +270,28 @@ class HomeView extends GetView<HomeController> {
           },
         ).wh(180, 280).pOnly(top: 16),
         const Spacer(),
-        sqlEditorMenu(),
-        chatMenu(),
-        settingsMenu(),
+        _bottomMenu(kMenuSqlEditor, HugeIcons.strokeRoundedSql),
+        _bottomMenu(kMenuChat, HugeIcons.strokeRoundedBubbleChat),
+        _bottomMenu(kMenuSetting, HugeIcons.strokeRoundedSettings01),
       ],
     ).expand();
   }
 
-  Widget sqlEditorMenu() {
-    return Obx(() => AppIconButton(
-      style: IconButton.styleFrom(backgroundColor: controller.currentMenuSelected.value == kMenuSqlEditor ? AppColor.selected : Colors.transparent),
-      icon: HugeIcon(icon: HugeIcons.strokeRoundedSql, size: AppStyle.iconSize, color: AppColor.text),
-      tooltip: kMenuSqlEditor,
-      onPressed: () => controller.onMenuChange(kMenuSqlEditor),
-    )).pSymmetric(h: 10).w(double.infinity).pOnly(bottom: 12);
-  }
-
-  Widget chatMenu() {
-    return Obx(() => AppIconButton(
-      style: IconButton.styleFrom(backgroundColor: controller.currentMenuSelected.value == kMenuChat ? AppColor.selected : Colors.transparent),
-      icon: HugeIcon(icon: HugeIcons.strokeRoundedBubbleChat, size: AppStyle.iconSize, color: AppColor.text),
-      tooltip: kMenuChat,
-      onPressed: () => controller.onMenuChange(kMenuChat),
-    )).pSymmetric(h: 10).w(double.infinity).pOnly(bottom: 12);
-  }
-
-  Widget settingsMenu() {
+  Widget _bottomMenu(String menu, List<List<dynamic>> icon) {
     final isMini = controller.sideMenuWidth.value != 180;
     return Obx(() => InkWell(
-      onTap: () => controller.onMenuChange(kMenuSetting),
+      onTap: () => controller.onMenuChange(menu),
       child: Container(
         decoration: ExDecorator.box(
-          fillColor: controller.currentMenuSelected.value == kMenuSetting ? AppColor.selected : Colors.transparent,
+          fillColor: controller.currentMenuSelected.value == menu ? AppColor.selected : Colors.transparent,
           borderColor: Colors.transparent,
         ),
         child: HStack([
-          HugeIcon(icon: HugeIcons.strokeRoundedSettings01, size: AppStyle.iconSize).pSymmetric(h: isMini ? 0 : 8),
-          if (!isMini) kMenuSetting.tr.text.size(11).make().pOnly(left: 4),
+          HugeIcon(icon: icon, size: AppStyle.iconSize).pSymmetric(h: isMini ? 0 : 8),
+          if (!isMini) Flexible(child: Text(menu.tr, style: const TextStyle(fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis).pOnly(left: 4)),
         ], alignment: isMini ? MainAxisAlignment.center : MainAxisAlignment.start).p(isMini ? 10 : 8),
       ),
-    ).tooltip(kMenuSetting)).pSymmetric(h: 10).w(double.infinity).pOnly(bottom: 24);
+    ).tooltip(menu.tr)).pSymmetric(h: 10).w(double.infinity).pOnly(bottom: menu == kMenuSetting ? 24 : 8);
   }
 
   Widget bodyContent() {

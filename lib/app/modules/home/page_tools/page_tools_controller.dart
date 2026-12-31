@@ -220,11 +220,10 @@ class PageToolsController extends GetxController with StateMixin, LocalVideoSele
   final filter = VideoFilterState();
   final tecResultSearch = TextEditingController();
   final resultQuery = ''.obs;
-  final releaseFilter = 'all'.obs;
   final libraryFilter = 'all'.obs;
   final resultSort = 'newest'.obs;
 
-  bool get hasAdvancedFilters => resultQuery.value.isNotEmpty || releaseFilter.value != 'all' || libraryFilter.value != 'all' || filter.isFiltered.value;
+  bool get hasAdvancedFilters => resultQuery.value.isNotEmpty || libraryFilter.value != 'all' || filter.isFiltered.value;
 
   @override
   Future<void> onInit() async {
@@ -323,7 +322,6 @@ class PageToolsController extends GetxController with StateMixin, LocalVideoSele
     filter.reset();
     tecResultSearch.clear();
     resultQuery.value = '';
-    releaseFilter.value = 'all';
     libraryFilter.value = 'all';
     resultSort.value = 'newest';
   }
@@ -730,7 +728,6 @@ class PageToolsController extends GetxController with StateMixin, LocalVideoSele
     final query = resultQuery.value.trim().toLowerCase();
     final filtered = filter.apply(rightList.toList(), _filterAdapter).where((video) {
       return (query.isEmpty || '${video['video_code']} ${video['title'] ?? ''}'.toLowerCase().contains(query))
-          && (releaseFilter.value == 'all' || (releaseFilter.value == 'released' ? video['is_released'] == true : video['is_released'] == false))
           && (libraryFilter.value == 'all' || (libraryFilter.value == 'owned' ? video['match'] == true : video['match'] != true));
     }).toList();
     filtered.sort((a, b) {
@@ -748,7 +745,6 @@ class PageToolsController extends GetxController with StateMixin, LocalVideoSele
   Future<void> clearAdvancedFilters() async {
     tecResultSearch.clear();
     resultQuery.value = '';
-    releaseFilter.value = 'all';
     libraryFilter.value = 'all';
     filter.reset();
     await applyAdvancedFilters();

@@ -111,6 +111,22 @@ void main() {
     expect(first.refreshes, 1);
   });
 
+  testWidgets('Explore can hide and restore Browse without clearing the search', (tester) async {
+    final tab = _Tab(99)..isFresh.value = false;
+    addTearDown(tab.dispose);
+    tab.tecSearchLeft.text = 'Alpha';
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: _View(controller: tab))));
+    await tester.tap(find.byTooltip('Hide Browse panel'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Sort by'), findsNothing);
+    expect(find.text('Show the Browse panel to choose a catalog group.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show Browse panel'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Sort by'), findsOneWidget);
+    expect(tab.tecSearchLeft.text, 'Alpha');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Explore sort menu follows the theme and closes after sorting', (tester) async {
     for (final brightness in Brightness.values) {
       final tab = _Tab(99);
